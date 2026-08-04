@@ -3,9 +3,6 @@
         android:label="parakeet_int4_benchmark"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-        <uses-native-library
-            android:name="libOpenCL.so"
-            android:required="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

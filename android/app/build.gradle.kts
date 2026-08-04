@@ -23,6 +23,20 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += setOf(
+                "**/armeabi-v7a/**",
+                "**/x86_64/**",
+            )
+        }
     }
 
     buildTypes {
@@ -31,6 +45,14 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+tasks.withType<Copy>().configureEach {
+    if (name.startsWith("copyFlutterAssets")) {
+        exclude(
+            "flutter_assets/assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf",
+        )
     }
 }
 

@@ -2320,6 +2320,7 @@ class CrispasrSession {
     String modelPath, {
     int nThreads = 4,
     bool useGpu = true,
+    String? gpuBackend,
     int verbosity = 0,
 
     /// CrispASR 0.6.2+: enable flash-attention on backends that have
@@ -2339,6 +2340,20 @@ class CrispasrSession {
       throw UnsupportedError(
           'crispasr_session_open_with_params missing — needs CrispASR 0.6.1+. '
           'Use CrispasrSession.open() for older builds.');
+    }
+    if (gpuBackend != null && gpuBackend.isNotEmpty) {
+      if (!lib.providesSymbol('crispasr_set_gpu_backend')) {
+        throw UnsupportedError(
+            'crispasr_set_gpu_backend missing — needs CrispASR 0.8.25+.');
+      }
+      final backendPtr = gpuBackend.toNativeUtf8();
+      try {
+        final setBackend = lib.lookupFunction<Void Function(Pointer<Utf8>),
+            void Function(Pointer<Utf8>)>('crispasr_set_gpu_backend');
+        setBackend(backendPtr);
+      } finally {
+        calloc.free(backendPtr);
+      }
     }
     // ABI struct layout (see crispasr_open_params_v1 in
     // src/crispasr_c_api.cpp): int32 abi_version, n_threads, use_gpu,

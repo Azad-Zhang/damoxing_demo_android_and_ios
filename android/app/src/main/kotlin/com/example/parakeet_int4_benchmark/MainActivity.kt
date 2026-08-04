@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
                 )
                 "copyAssetToFile" -> copyAssetToFile(
                     call.argument<String>("assetPath"),
+                    call.argument<String>("androidAssetPath"),
                     call.argument<String>("outputPath"),
                     result,
                 )
@@ -37,11 +38,12 @@ class MainActivity : FlutterActivity() {
 
     private fun copyAssetToFile(
         assetPath: String?,
+        androidAssetPath: String?,
         outputPath: String?,
         result: MethodChannel.Result,
     ) {
-        if (assetPath.isNullOrBlank() || outputPath.isNullOrBlank()) {
-            result.error("invalid_arguments", "assetPath and outputPath are required", null)
+        if ((assetPath.isNullOrBlank() && androidAssetPath.isNullOrBlank()) || outputPath.isNullOrBlank()) {
+            result.error("invalid_arguments", "an asset path and outputPath are required", null)
             return
         }
 
@@ -60,8 +62,8 @@ class MainActivity : FlutterActivity() {
                 target.parentFile?.mkdirs()
                 val temporary = File(target.path + ".part")
                 temporary.delete()
-                val assetKey = FlutterInjector.instance().flutterLoader()
-                    .getLookupKeyForAsset(assetPath)
+                val assetKey = androidAssetPath?.takeIf { it.isNotBlank() }
+                    ?: FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(assetPath!!)
                 applicationContext.assets.open(assetKey, AssetManager.ACCESS_STREAMING).use { input ->
                     FileOutputStream(temporary).use { output ->
                         input.copyTo(output, 1024 * 1024)

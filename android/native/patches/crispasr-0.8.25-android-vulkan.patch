@@ -1,0 +1,44 @@
+diff --git a/src/core/gpu_backend_pref.h b/src/core/gpu_backend_pref.h
+index 948af65..0207349 100644
+--- a/src/core/gpu_backend_pref.h
++++ b/src/core/gpu_backend_pref.h
+@@ -118,2 +118,2 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
+-                "%s: WARNING: --gpu-backend '%s' requested but no matching "
+-                "GPU device found, falling back to auto\n",
++                "%s: ERROR: requested GPU backend '%s' is unavailable; "
++                "refusing an implicit CPU fallback\n",
+@@ -120,0 +121 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
++        return nullptr;
+diff --git a/src/parakeet.cpp b/src/parakeet.cpp
+index 44b11b7..3030969 100644
+--- a/src/parakeet.cpp
++++ b/src/parakeet.cpp
+@@ -2877,0 +2878,5 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
++    if (!ctx->backend && params.use_gpu && !crispasr_get_gpu_backend_pref().empty()) {
++        fprintf(stderr, "parakeet: requested GPU backend is unavailable; initialization aborted\n");
++        parakeet_free(ctx);
++        return nullptr;
++    }
+@@ -2879,0 +2885 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
++    fprintf(stderr, "parakeet: compute backend: %s\n", ggml_backend_name(ctx->backend));
+diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
+index 1dc6a14..ed3be41 100644
+--- a/ggml/src/ggml-vulkan/CMakeLists.txt
++++ b/ggml/src/ggml-vulkan/CMakeLists.txt
+@@ -112,0 +113,3 @@ if (Vulkan_FOUND)
++    if (ANDROID)
++        target_link_libraries(ggml-vulkan PRIVATE log)
++    endif()
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index ea745b9..f57941d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -70,0 +71,4 @@ typedef struct VkPhysicalDeviceCooperativeMatrixDecodeVectorFeaturesNV {
++#if defined(__ANDROID__)
++#include <android/log.h>
++#endif
++
+@@ -2782,0 +2787,3 @@ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipelin
++#if defined(__ANDROID__)
++        __android_log_print(ANDROID_LOG_ERROR, "ggml-vulkan", "Compute pipeline creation failed for %s: %s", pipeline->name.c_str(), e.what());
++#endif

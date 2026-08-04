@@ -7,6 +7,30 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Parakeet decode windows', () {
+    test('keeps Android Q3_K separate from the iOS Q4_K model', () {
+      expect(resolveParakeetModelForTesting(true), (
+        name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q3_K',
+        quantization: 'Q3_K',
+        sha256:
+            'f729972acff04363620329a20d77cfa2d7612f07b8498b7a783623ba04bc6af8',
+        assetPath: 'parakeet_models/parakeet-tdt-0.6b-v2-q3_k.gguf',
+      ));
+      expect(resolveParakeetModelForTesting(false).quantization, 'Int4');
+    });
+
+    test('uses strict Vulkan only on Android', () {
+      expect(resolveParakeetRuntimeForTesting(true, 1), (
+        useGpu: true,
+        gpuBackend: 'vulkan',
+        computeProvider: 'Vulkan GPU (CPU helper: 1 thread)',
+      ));
+      expect(resolveParakeetRuntimeForTesting(false, 1), (
+        useGpu: false,
+        gpuBackend: null,
+        computeProvider: 'CPU (1 thread)',
+      ));
+    });
+
     test('summarizes average sampled RSS', () {
       final summary = MemoryPressureSummary([
         const MemoryPressureSample(

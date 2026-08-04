@@ -18,6 +18,44 @@ const _benchmarkChannel = MethodChannel('parakeet_asr/benchmark');
 typedef MemoryPressureProgress = void Function(MemoryPressureSample sample);
 typedef ExtractionProgress = void Function(ParakeetExtractionProgress progress);
 
+@visibleForTesting
+({String name, String quantization, String sha256, String assetPath})
+resolveParakeetModelForTesting(bool isAndroid) {
+  if (isAndroid) {
+    return (
+      name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q3_K',
+      quantization: 'Q3_K',
+      sha256:
+          'f729972acff04363620329a20d77cfa2d7612f07b8498b7a783623ba04bc6af8',
+      assetPath: 'parakeet_models/parakeet-tdt-0.6b-v2-q3_k.gguf',
+    );
+  }
+  return (
+    name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q4_K',
+    quantization: 'Int4',
+    sha256: '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518',
+    assetPath: 'assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf',
+  );
+}
+
+@visibleForTesting
+({bool useGpu, String? gpuBackend, String computeProvider})
+resolveParakeetRuntimeForTesting(bool isAndroid, int decodeThreads) {
+  if (isAndroid) {
+    return (
+      useGpu: true,
+      gpuBackend: 'vulkan',
+      computeProvider: 'Vulkan GPU (CPU helper: 1 thread)',
+    );
+  }
+  return (
+    useGpu: false,
+    gpuBackend: null,
+    computeProvider:
+        'CPU ($decodeThreads thread${decodeThreads == 1 ? '' : 's'})',
+  );
+}
+
 class ParakeetExtractionProgress {
   const ParakeetExtractionProgress({
     required this.text,
@@ -1365,6 +1403,7 @@ class _MemoryPressureMonitor {
   // Flutter OHOS SDK 自带 Dart 3.11.5，不支持 3.12 的私有命名参数语法，
   // 这里用显式字段赋值保持 3.10 兼容。
   _MemoryPressureMonitor({MemoryPressureProgress? onSample})
+    // ignore: prefer_initializing_formals
     : _onSample = onSample;
 
   final MemoryPressureProgress? _onSample;
@@ -1584,18 +1623,20 @@ String _platformLabel() {
 class ParakeetAsrService {
   ParakeetAsrService();
 
+  static final _model = resolveParakeetModelForTesting(Platform.isAndroid);
   static const int sampleRate = 16000;
   static const int _decodeThreads = 1;
+  static final _runtime = resolveParakeetRuntimeForTesting(
+    Platform.isAndroid,
+    _decodeThreads,
+  );
   static const Duration offlineChunkDuration = Duration(seconds: 20);
   static const Duration offlineChunkBuffer = Duration(seconds: 2);
-  static const String modelName = 'NVIDIA-Parakeet-TDT-0.6B-v2-Q4_K';
+  static String get modelName => _model.name;
   static const String modelParameterCount = '0.6B';
-  static const String modelQuantization = 'Int4';
-  static const String computeProvider = 'CPU / 单线程（Android 实测最快）';
-  static const String modelSha256 =
-      '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518';
-  static const String _modelAssetPath =
-      'assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf';
+  static String get modelQuantization => _model.quantization;
+  static String get computeProvider => _runtime.computeProvider;
+  static String get modelSha256 => _model.sha256;
   static const String _configuredDeviceName = String.fromEnvironment(
     'BENCHMARK_DEVICE_NAME',
   );
@@ -1789,7 +1830,7 @@ class ParakeetAsrService {
           'parameterCount': modelParameterCount,
           'quantization': modelQuantization,
           'engine': 'crispasr',
-          'provider': 'cpu_single_thread',
+          'provider': computeProvider,
           'decodeThreads': _decodeThreads,
           'cpuCountUsed': cpuCountUsed,
           'logicalProcessorCount': logicalProcessorCount,
@@ -1890,8 +1931,9 @@ class ParakeetAsrService {
         'quantization': modelQuantization,
         'sizeBytes': modelSizeBytes,
         'sha256': modelSha256,
-        'asset': _modelAssetPath,
-        'engine': 'CrispASR 0.8.23',
+        'asset': _model.assetPath,
+        'engine': 'CrispASR 0.8.25',
+        'computeProvider': computeProvider,
         'decodeThreads': _decodeThreads,
         'cpuCountUsed': cpuCountUsed,
       },
@@ -1926,6 +1968,7 @@ class ParakeetAsrService {
         'token_count': merged.tokens.length,
         'decode_strategy': 'background_isolate_primary_window_overlap',
         'decode_threads': _decodeThreads,
+        'compute_provider': computeProvider,
         'cpu_count_used': cpuCountUsed,
         'logical_processor_count': logicalProcessorCount,
         'chunk_seconds': offlineChunkDuration.inMilliseconds / 1000,
@@ -2121,6 +2164,8 @@ class ParakeetAsrService {
         'chunk_ms': offlineChunkDuration.inMilliseconds,
         'overlap_ms': offlineChunkBuffer.inMilliseconds,
         'decode_threads': _decodeThreads,
+        'use_gpu': _runtime.useGpu,
+        'gpu_backend': _runtime.gpuBackend,
       },
       debugName: 'parakeet-asr-decode',
       onError: errorPort.sendPort,
@@ -2179,7 +2224,8 @@ class ParakeetAsrService {
         message['model_path']! as String,
         backend: 'parakeet',
         nThreads: message['decode_threads']! as int,
-        useGpu: false,
+        useGpu: message['use_gpu']! as bool,
+        gpuBackend: message['gpu_backend'] as String?,
         verbosity: 1,
       );
       memoryMonitor.capture(label: 'isolate:model:ready');
@@ -2448,26 +2494,31 @@ class ParakeetAsrService {
 
   Future<String> _copyModelAssetToSupportDirectory() async {
     final supportDir = await getApplicationSupportDirectory();
-    final modelDir = Directory('${supportDir.path}/parakeet_tdt_q4');
+    final modelDir = Directory(
+      '${supportDir.path}/${Platform.isAndroid ? 'parakeet_tdt_q3' : 'parakeet_tdt_q4'}',
+    );
     if (!modelDir.existsSync()) {
       modelDir.createSync(recursive: true);
     }
 
-    final file = File('${modelDir.path}/parakeet-tdt-0.6b-v2-q4_k.gguf');
+    final file = File('${modelDir.path}/${_model.assetPath.split('/').last}');
     if (!file.existsSync() || file.lengthSync() == 0) {
       if (Platform.isAndroid) {
         final copiedPath = await _benchmarkChannel.invokeMethod<String>(
           'copyAssetToFile',
-          {'assetPath': _modelAssetPath, 'outputPath': file.path},
+          {'androidAssetPath': _model.assetPath, 'outputPath': file.path},
         );
-        if (copiedPath != file.path || !file.existsSync()) {
+        if (copiedPath == null ||
+            copiedPath.isEmpty ||
+            !file.existsSync() ||
+            file.lengthSync() == 0) {
           throw StateError(
             'Android model asset copy did not produce ${file.path}.',
           );
         }
         return file.path;
       }
-      final data = await _loadRequiredAsset(_modelAssetPath);
+      final data = await _loadRequiredAsset(_model.assetPath);
       await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
     }
     return file.path;
