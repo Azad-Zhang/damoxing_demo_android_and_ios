@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:parakeet_int4_benchmark/services/learning_subtitle_segmenter.dart';
 import 'package:parakeet_int4_benchmark/services/parakeet_asr_service.dart';
 import 'package:parakeet_int4_benchmark/services/subtitle_tools.dart';
 
@@ -7,22 +8,23 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Parakeet decode windows', () {
-    test('keeps Android Q3_K separate from the iOS Q4_K model', () {
+    test('keeps Android QNN mixed quantization separate from iOS', () {
       expect(resolveParakeetModelForTesting(true), (
-        name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q3_K',
-        quantization: 'Q3_K',
+        name: 'NVIDIA-Parakeet-TDT-0.6B-v2-QNN-Mixed-W4-W8-A16',
+        quantization: 'Mixed FFN-W4 / W8, A16',
         sha256:
-            'f729972acff04363620329a20d77cfa2d7612f07b8498b7a783623ba04bc6af8',
-        assetPath: 'parakeet_models/parakeet-tdt-0.6b-v2-q3_k.gguf',
+            'd9313cd9fa36c6f8992eb6e34028cb39346c373ef56b394688a752018f66e031',
+        assetPath:
+            'qnn_models/parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin',
       ));
       expect(resolveParakeetModelForTesting(false).quantization, 'Int4');
     });
 
-    test('uses strict Vulkan only on Android', () {
+    test('requires QNN HTP without Android fallback', () {
       expect(resolveParakeetRuntimeForTesting(true, 1), (
-        useGpu: true,
-        gpuBackend: 'vulkan',
-        computeProvider: 'Vulkan GPU (CPU helper: 1 thread)',
+        useGpu: false,
+        gpuBackend: null,
+        computeProvider: 'Qualcomm QNN / HTP NPU (required)',
       ));
       expect(resolveParakeetRuntimeForTesting(false, 1), (
         useGpu: false,
@@ -81,6 +83,22 @@ void main() {
         'them?',
       ]);
       expect(cues.single.text, 'How do you get them?');
+    });
+
+    test('preserves TDT words emitted at the same encoder timestamp', () {
+      final words = buildTimedWords(
+        tokens: const ['▁L', 'o', 'ok', '▁at', '▁this', '.', '▁B', 'ar', 'ack'],
+        timestamps: const [0, 0.08, 0.08, 0.08, 0.16, 0.24, 0.32, 0.4, 0.48],
+        audioSeconds: 0.6,
+      );
+      final segments = LearningSubtitleSegmenter().segmentWords(words);
+
+      expect(segments.expand((segment) => segment).map((word) => word.text), [
+        'Look',
+        'at',
+        'this.',
+        'Barack',
+      ]);
     });
 
     test('summarizes the delay before each next window appears', () {

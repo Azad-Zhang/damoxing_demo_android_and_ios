@@ -1,42 +1,55 @@
-# Android ARM64 Vulkan native baseline
+# Qualcomm QNN / HTP Android path
 
-This project packages an Android-only CrispASR 0.8.25 Vulkan backend for
-`arm64-v8a`. iOS keeps its existing CPU implementation and model.
+This worktree replaces the legacy Android GGUF/Vulkan inference path with an
+Android-only Qualcomm QNN 2.47 HTP implementation. iOS is unchanged.
 
-## Provenance
+## Build setup
 
-- CrispASR commit: `6e5bf7ff1de640617726c93a017fd7df855874c4`
-- ggml commit: `a0f7289df00020cf50200f970c9c3ec91107984c`
-- Android NDK: `28.2.13676358`
-- Android ABI: `arm64-v8a`
-- Android platform: `android-28`
-- Build type: `Release`
-- `GGML_VULKAN=ON`
-- Shader compiler used for the checked-in library: `glslc 2026.3`
+Install QAIRT outside the repository and expose it while building:
 
-The source changes required by the packaged libraries are recorded in
-`patches/crispasr-0.8.25-android-vulkan.patch`.
-Because the patch uses zero-context hunks to keep embedded patch whitespace
-clean, apply it with `git apply --unidiff-zero <patch-file>`.
+```sh
+export QNN_SDK_ROOT=/absolute/path/to/qairt/2.47.0.260601
+export QNN_HTP_ARCH=v73
+flutter build apk --release
+```
 
-The Gradle packaging rules exclude Flutter's 32-bit ARM and x86_64 engine
-artifacts so the resulting APK cannot be installed as a partially supported
-non-ARM64 build.
+The build stages the ARM64 QNN System/HTP libraries, the matching HTP stub,
+and the selected Hexagon skeleton. `QNN_HTP_ARCH` defaults to `v73` for
+SM8550. SDK binaries and license files must not be committed.
 
-## Runtime contract
+Android declares the vendor `libcdsprpc.so` library in the manifest and sets
+`ADSP_LIBRARY_PATH` before loading the HTP stub. The app refuses CPU or Vulkan
+inference fallback. Vulkan messages from Flutter Impeller are UI rendering,
+not ASR execution.
 
-- Android requests the `vulkan` backend explicitly.
-- An unavailable Vulkan backend is an initialization error; it must not
-  silently become a CPU benchmark.
-- The CPU backend remains present with one helper thread because the ggml
-  scheduler requires a CPU backend as its final backend.
-- `using preferred GPU backend` and `compute backend: Vulkan` only confirm
-  initialization. A device passes only after the first transcription window
-  returns text without shader-link or compute-pipeline errors.
+## Model deployment
 
-## Known device result
+The converted mixed-precision context is intentionally not packaged in the
+APK. Deploy these files into:
 
-Xiaomi 13 (`2211133C`), Adreno 740, driver `0676.67`: Vulkan initializes and
-ordinary F32 pipelines compile, but the driver rejects ggml quantized matmul
-pipelines. This device is therefore a known failure for the current generic
-baseline, not evidence that all Android Vulkan devices fail.
+```text
+/data/user/0/com.example.parakeet_int4_benchmark/files/qnn_models/parakeet-tdt-0.6b-v2/
+  parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin
+  vocab.txt
+```
+
+The context contains two graphs, `encoder` and `decoder_joint`. A single
+native session retrieves both graphs once, runs 20-second windows on HTP, and
+performs WAV decoding, NeMo-compatible Mel preprocessing, quantization, and
+TDT greedy decoding in C++.
+
+## Verified SM8550 result
+
+- Device: Xiaomi 2211133C / SM8550 / HTP v73
+- Audio: 689.284 seconds
+- Total extraction: about 37 seconds
+- RTF: about 0.054
+- WER: about 4.19%
+- HTP graph execution confirmed; CPU/Vulkan fallback excluded
+- Context: 443,494,400 bytes, SHA-256
+  `d9313cd9fa36c6f8992eb6e34028cb39346c373ef56b394688a752018f66e031`
+
+The context is loaded with a file-backed `mmap` and released after the native
+session. Context deserialization temporarily raises peak RSS because QAIRT
+needs both binary pages and the live HTP context; steady-state RSS falls after
+the session is freed.

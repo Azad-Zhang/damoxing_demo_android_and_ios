@@ -72,7 +72,7 @@ List<TimedWord> buildTimedWords({
         index: words.length,
         text: text,
         start: _seconds(wordStart),
-        end: _seconds(_safeCueEnd(lastTime, endSeconds, audioSeconds)),
+        end: _seconds(_safeWordEnd(lastTime, endSeconds, audioSeconds)),
       ),
     );
     buffer.clear();
@@ -299,6 +299,14 @@ double _safeCueEnd(double current, double next, double audioSeconds) {
     return proposed;
   }
   return math.min(math.max(proposed, current + 0.1), audioSeconds);
+}
+
+double _safeWordEnd(double current, double next, double audioSeconds) {
+  final proposed = next > current ? next : current + 0.01;
+  if (audioSeconds <= 0) {
+    return proposed;
+  }
+  return math.min(proposed, audioSeconds);
 }
 
 Duration _seconds(double seconds) {
