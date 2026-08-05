@@ -23,12 +23,11 @@ typedef ExtractionProgress = void Function(ParakeetExtractionProgress progress);
 resolveParakeetModelForTesting(bool isAndroid) {
   if (isAndroid) {
     return (
-      name: 'NVIDIA-Parakeet-TDT-0.6B-v2-QNN-Mixed-W4-W8-A16',
-      quantization: 'Mixed FFN-W4 / W8, A16',
+      name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q3_K',
+      quantization: 'Q3_K',
       sha256:
-          'd9313cd9fa36c6f8992eb6e34028cb39346c373ef56b394688a752018f66e031',
-      assetPath:
-          'qnn_models/parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin',
+          'f729972acff04363620329a20d77cfa2d7612f07b8498b7a783623ba04bc6af8',
+      assetPath: 'parakeet_models/parakeet-tdt-0.6b-v2-q3_k.gguf',
     );
   }
   return (
@@ -44,9 +43,9 @@ resolveParakeetModelForTesting(bool isAndroid) {
 resolveParakeetRuntimeForTesting(bool isAndroid, int decodeThreads) {
   if (isAndroid) {
     return (
-      useGpu: false,
-      gpuBackend: null,
-      computeProvider: 'Qualcomm QNN / HTP NPU (required)',
+      useGpu: true,
+      gpuBackend: 'vulkan',
+      computeProvider: 'Vulkan GPU (CPU helper: 1 thread)',
     );
   }
   return (
@@ -1655,16 +1654,11 @@ class ParakeetAsrService {
     memoryMonitor.capture(label: 'benchmark:start');
     final deviceInfo = await (_deviceInfoFuture ??= _loadBenchmarkDeviceInfo());
     final logicalProcessorCount = Platform.numberOfProcessors;
-    final cpuCountUsed = Platform.isAndroid
-        ? 0
-        : math.min(_decodeThreads, logicalProcessorCount).toInt();
+    final cpuCountUsed = math
+        .min(_decodeThreads, logicalProcessorCount)
+        .toInt();
 
-    final androidDeployment = Platform.isAndroid
-        ? await _loadAndroidQnnDeployment()
-        : null;
-    final modelPath =
-        androidDeployment?['contextPath'] as String? ??
-        await _copyModelAssetToSupportDirectory();
+    final modelPath = await _copyModelAssetToSupportDirectory();
     memoryMonitor.capture(label: 'model:files:ready');
 
     final wavPath = await _copyBenchmarkAsset(assetPath);
@@ -1679,33 +1673,19 @@ class ParakeetAsrService {
     final audioDuration = _durationFromSamples(waveInfo.sampleCount);
     final decodeWatch = Stopwatch()..start();
     int? firstSegmentElapsedMs;
-    final result = Platform.isAndroid
-        ? await _runAndroidQnnWaveDecode(
-            contextPath: modelPath,
-            vocabPath: androidDeployment!['vocabPath']! as String,
-            wavPath: wavPath,
-            audioDuration: audioDuration,
-            onProgress: onProgress,
-          )
-        : await _runWaveDecodeInBackground(
-            modelPath: modelPath,
-            wavPath: wavPath,
-            waveInfo: waveInfo,
-            audioDuration: audioDuration,
-            memoryMonitor: memoryMonitor,
-            onProgress: (progress) {
-              if (firstSegmentElapsedMs == null &&
-                  progress.text.trim().isNotEmpty) {
-                firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
-              }
-              onProgress?.call(progress);
-            },
-          );
-    if (Platform.isAndroid && result.text.trim().isNotEmpty) {
-      firstSegmentElapsedMs = result.windows.isEmpty
-          ? extractionWatch.elapsedMilliseconds
-          : result.windows.first.completedAtMs;
-    }
+    final result = await _runWaveDecodeInBackground(
+      modelPath: modelPath,
+      wavPath: wavPath,
+      waveInfo: waveInfo,
+      audioDuration: audioDuration,
+      memoryMonitor: memoryMonitor,
+      onProgress: (progress) {
+        if (firstSegmentElapsedMs == null && progress.text.trim().isNotEmpty) {
+          firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
+        }
+        onProgress?.call(progress);
+      },
+    );
     decodeWatch.stop();
     memoryMonitor.capture(label: 'decode:complete');
 
@@ -1819,9 +1799,8 @@ class ParakeetAsrService {
         'sourceAsset': assetPath,
         'schema': 'parakeet_boundary_merges_v1',
         'merges': merged.boundaryMerges,
-        'note': Platform.isAndroid
-            ? 'Fixed-window boundary repair is applied before final screen segmentation.'
-            : 'Window overlap text de-duplication is applied before final screen segmentation.',
+        'note':
+            'Window overlap text de-duplication is applied before final screen segmentation.',
       }),
     );
     await File(ctcAlignmentPath).writeAsString(
@@ -1836,9 +1815,8 @@ class ParakeetAsrService {
           'partialSubtitleCount': null,
         },
         'events': const <Object>[],
-        'note': Platform.isAndroid
-            ? 'QNN TDT token timestamps are used directly; no CTC/DTW pass is run.'
-            : 'CrispASR word timestamps are used directly; no CTC/DTW pass is run.',
+        'note':
+            'This Parakeet benchmark uses CrispASR word timestamps directly and does not run CTC/DTW alignment.',
       }),
     );
     await File(extractionTimingPath).writeAsString(
@@ -1851,7 +1829,7 @@ class ParakeetAsrService {
           'name': modelName,
           'parameterCount': modelParameterCount,
           'quantization': modelQuantization,
-          'engine': Platform.isAndroid ? 'qnn_htp' : 'crispasr',
+          'engine': 'crispasr',
           'provider': computeProvider,
           'decodeThreads': _decodeThreads,
           'cpuCountUsed': cpuCountUsed,
@@ -1954,9 +1932,7 @@ class ParakeetAsrService {
         'sizeBytes': modelSizeBytes,
         'sha256': modelSha256,
         'asset': _model.assetPath,
-        'engine': Platform.isAndroid
-            ? 'Qualcomm QNN 2.47 / HTP v73'
-            : 'CrispASR 0.8.25',
+        'engine': 'CrispASR 0.8.25',
         'computeProvider': computeProvider,
         'decodeThreads': _decodeThreads,
         'cpuCountUsed': cpuCountUsed,
@@ -1990,20 +1966,14 @@ class ParakeetAsrService {
         'realtime_factor': realtimeFactor,
         'text_chars': merged.text.trim().length,
         'token_count': merged.tokens.length,
-        'decode_strategy': Platform.isAndroid
-            ? 'qnn_htp_fixed_20s_windows'
-            : 'background_isolate_primary_window_overlap',
+        'decode_strategy': 'background_isolate_primary_window_overlap',
         'decode_threads': _decodeThreads,
         'compute_provider': computeProvider,
         'cpu_count_used': cpuCountUsed,
         'logical_processor_count': logicalProcessorCount,
         'chunk_seconds': offlineChunkDuration.inMilliseconds / 1000,
-        'chunk_buffer_seconds': Platform.isAndroid
-            ? 0.0
-            : offlineChunkBuffer.inMilliseconds / 1000,
-        'chunk_overlap_seconds': Platform.isAndroid
-            ? 0.0
-            : offlineChunkBuffer.inMilliseconds / 1000,
+        'chunk_buffer_seconds': offlineChunkBuffer.inMilliseconds / 1000,
+        'chunk_overlap_seconds': offlineChunkBuffer.inMilliseconds / 1000,
         'cue_count': cues.length,
         'word_count': words.length,
         'first_segment_appearance_ms': firstSegmentElapsedMs,
@@ -2088,72 +2058,6 @@ class ParakeetAsrService {
       decodeThreadCount: _decodeThreads,
       cpuCountUsed: cpuCountUsed,
       logicalProcessorCount: logicalProcessorCount,
-    );
-  }
-
-  Future<Map<String, Object?>> _loadAndroidQnnDeployment() async {
-    final probe = await _benchmarkChannel.invokeMapMethod<String, Object?>(
-      'probeQnnHtp',
-    );
-    final deployment = await _benchmarkChannel.invokeMapMethod<String, Object?>(
-      'getQnnDeploymentInfo',
-    );
-    if (deployment == null ||
-        deployment['nativeBridgeLoaded'] != true ||
-        deployment['contextExists'] != true ||
-        deployment['vocabExists'] != true) {
-      throw StateError(
-        'Android QNN deployment is incomplete. Push the converted context and '
-        'vocab.txt into ${deployment?['directory'] ?? 'the app QNN model directory'}. '
-        'Probe: ${jsonEncode(probe)}; deployment: ${jsonEncode(deployment)}',
-      );
-    }
-    return deployment;
-  }
-
-  Future<_DecodedWaveResult> _runAndroidQnnWaveDecode({
-    required String contextPath,
-    required String vocabPath,
-    required String wavPath,
-    required Duration audioDuration,
-    ExtractionProgress? onProgress,
-  }) async {
-    final encoded = await _benchmarkChannel.invokeMethod<String>(
-      'runQnnWaveBenchmark',
-      {'contextPath': contextPath, 'vocabPath': vocabPath, 'wavPath': wavPath},
-    );
-    if (encoded == null || encoded.isEmpty) {
-      throw StateError('Android QNN benchmark returned no result.');
-    }
-    final json = jsonDecode(encoded) as Map<String, Object?>;
-    if (json['htpBackendConfirmed'] != true ||
-        json['cpuFallbackExcluded'] != true) {
-      throw StateError('QNN result did not confirm HTP execution: $encoded');
-    }
-    final tokens = (json['tokens'] as List<Object?>).cast<String>();
-    final timestamps = (json['timestamps'] as List<Object?>)
-        .map((value) => (value as num).toDouble())
-        .toList(growable: false);
-    final windows = (json['windows'] as List<Object?>)
-        .cast<Map<String, Object?>>()
-        .map((window) => _decodedWindowFromJson(window))
-        .toList(growable: false);
-    final text = json['text'] as String? ?? '';
-    _emitExtractionProgress(
-      text: text,
-      tokens: tokens,
-      timestamps: timestamps,
-      decodedDuration: audioDuration,
-      audioDuration: audioDuration,
-      chunkIndex: windows.isEmpty ? 0 : windows.length - 1,
-      onProgress: onProgress,
-    );
-    debugPrint('$_asrLogPrefix Android QNN result: $encoded');
-    return _DecodedWaveResult(
-      text: text,
-      tokens: tokens,
-      timestamps: timestamps,
-      windows: windows,
     );
   }
 
