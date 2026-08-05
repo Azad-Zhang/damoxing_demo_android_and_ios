@@ -6,34 +6,14 @@ import android.util.Log
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
-    private var qnnProgressSink: EventChannel.EventSink? = null
-    private var qnnProgressRequestId: String? = null
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        EventChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "parakeet_asr/qnn_progress",
-        ).setStreamHandler(
-            object : EventChannel.StreamHandler {
-                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
-                    qnnProgressRequestId = arguments as? String
-                    qnnProgressSink = events
-                }
-
-                override fun onCancel(arguments: Any?) {
-                    qnnProgressRequestId = null
-                    qnnProgressSink = null
-                }
-            },
-        )
         Thread {
             val probe = QnnHtpProbe.run(applicationContext)
             Log.i("QnnHtpProbe", JSONObject(probe).toString())
@@ -75,19 +55,11 @@ class MainActivity : FlutterActivity() {
                         val contextPath = requireNotNull(call.argument<String>("contextPath"))
                         val vocabPath = requireNotNull(call.argument<String>("vocabPath"))
                         val wavPath = requireNotNull(call.argument<String>("wavPath"))
-                        val requestId = requireNotNull(call.argument<String>("requestId"))
                         val json = ParakeetQnnBridge.runWave(
                             applicationContext,
                             contextPath,
                             vocabPath,
                             wavPath,
-                            WindowProgressListener { payload ->
-                                runOnUiThread {
-                                    if (qnnProgressRequestId == requestId) {
-                                        qnnProgressSink?.success(payload)
-                                    }
-                                }
-                            },
                         )
                         runOnUiThread { result.success(json) }
                     } catch (error: Throwable) {

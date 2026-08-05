@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
-#include <functional>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -886,33 +885,6 @@ struct WindowResult {
   std::string text;
 };
 
-using WindowProgressCallback = std::function<void(const std::string&)>;
-
-std::string windowProgressJson(const WindowResult& window, int windowCount,
-                               const std::string& allText,
-                               const std::vector<std::string>& allTokens,
-                               const std::vector<double>& allTimestamps) {
-  std::ostringstream json;
-  json << std::fixed << std::setprecision(6);
-  json << "{\"status\":\"window_completed\",\"segmentIndex\":" << window.index
-       << ",\"windowCount\":" << windowCount
-       << ",\"windowStart\":" << window.startSeconds
-       << ",\"windowEnd\":" << window.endSeconds
-       << ",\"completedAtMs\":" << window.completedMicros / 1000
-       << ",\"text\":\"" << jsonEscape(allText) << "\",\"tokens\":[";
-  for (size_t index = 0; index < allTokens.size(); ++index) {
-    if (index) json << ',';
-    json << '\"' << jsonEscape(allTokens[index]) << '\"';
-  }
-  json << "],\"timestamps\":[";
-  for (size_t index = 0; index < allTimestamps.size(); ++index) {
-    if (index) json << ',';
-    json << allTimestamps[index];
-  }
-  json << "]}";
-  return json.str();
-}
-
 long readProcKilobytes(const std::string& key) {
   std::ifstream input("/proc/self/status");
   std::string name;
@@ -928,8 +900,7 @@ long readProcKilobytes(const std::string& key) {
 }
 
 std::string runBenchmark(const std::string& contextPath, const std::string& vocabPath,
-                         const std::string& wavPath,
-                         const WindowProgressCallback& onWindowProgress) {
+                         const std::string& wavPath) {
   const auto totalStart = Clock::now();
   const long rssBeforeKb = readProcKilobytes("VmRSS");
   const auto vocabulary = loadVocabulary(vocabPath);
@@ -990,10 +961,6 @@ std::string runBenchmark(const std::string& contextPath, const std::string& voca
     allText += window.text;
     window.completedMicros = elapsedMicros(totalStart);
     windows.push_back(std::move(window));
-    if (onWindowProgress) {
-      onWindowProgress(windowProgressJson(windows.back(), windowCount, allText,
-                                          allTokens, allTimestamps));
-    }
     logInfo("Window " + std::to_string(windowIndex + 1) + "/" + std::to_string(windowCount) +
             " complete; encoder length=" + std::to_string(encodedLength) +
             ", graph reported=" + std::to_string(reportedEncodedLength));
@@ -1058,39 +1025,10 @@ std::string runBenchmark(const std::string& contextPath, const std::string& voca
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_example_parakeet_1int4_1benchmark_ParakeetQnnBridge_nativeRunWave(
-    JNIEnv* env, jobject, jstring contextPath, jstring vocabPath, jstring wavPath,
-    jobject progressListener) {
+    JNIEnv* env, jobject, jstring contextPath, jstring vocabPath, jstring wavPath) {
   try {
-    require(progressListener != nullptr, "QNN progress listener was null");
-    jclass listenerClass = env->GetObjectClass(progressListener);
-    require(listenerClass != nullptr, "Could not resolve QNN progress listener class");
-    jmethodID onWindowMethod =
-        env->GetMethodID(listenerClass, "onWindow", "(Ljava/lang/String;)V");
-    env->DeleteLocalRef(listenerClass);
-    if (onWindowMethod == nullptr) {
-      if (env->ExceptionCheck()) env->ExceptionClear();
-      throw std::runtime_error("Could not resolve QNN progress listener method");
-    }
-    const WindowProgressCallback onWindowProgress =
-        [env, progressListener, onWindowMethod](const std::string& payload) {
-          jstring encoded = env->NewStringUTF(payload.c_str());
-          if (encoded == nullptr) {
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                                "Could not encode QNN window progress");
-            return;
-          }
-          env->CallVoidMethod(progressListener, onWindowMethod, encoded);
-          env->DeleteLocalRef(encoded);
-          if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                                "QNN window progress callback failed");
-          }
-        };
     const std::string result = runBenchmark(
-        jstringValue(env, contextPath), jstringValue(env, vocabPath),
-        jstringValue(env, wavPath), onWindowProgress);
+        jstringValue(env, contextPath), jstringValue(env, vocabPath), jstringValue(env, wavPath));
     return env->NewStringUTF(result.c_str());
   } catch (const std::exception& error) {
     __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s", error.what());

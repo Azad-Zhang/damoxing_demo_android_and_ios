@@ -14,7 +14,6 @@ import 'subtitle_tools.dart';
 
 const _asrLogPrefix = '[ParakeetASR]';
 const _benchmarkChannel = MethodChannel('parakeet_asr/benchmark');
-const _qnnProgressChannel = EventChannel('parakeet_asr/qnn_progress');
 
 typedef MemoryPressureProgress = void Function(MemoryPressureSample sample);
 typedef ExtractionProgress = void Function(ParakeetExtractionProgress progress);
@@ -2119,118 +2118,43 @@ class ParakeetAsrService {
     required Duration audioDuration,
     ExtractionProgress? onProgress,
   }) async {
-    final requestId = '${DateTime.now().microsecondsSinceEpoch}';
-    var lastProgressChunkIndex = -1;
-    var expectedLastProgressChunkIndex = -1;
-    final lastProgressCompleter = Completer<void>();
-    final progressSubscription = _qnnProgressChannel
-        .receiveBroadcastStream(requestId)
-        .listen(
-          (event) {
-            if (event is! String || event.isEmpty) return;
-            try {
-              final progress = jsonDecode(event) as Map<String, Object?>;
-              if (progress['status'] != 'window_completed') return;
-              final tokens = (progress['tokens'] as List<Object?>)
-                  .cast<String>();
-              final timestamps = (progress['timestamps'] as List<Object?>)
-                  .map((value) => (value as num).toDouble())
-                  .toList(growable: false);
-              final chunkIndex = math.max(
-                0,
-                (progress['segmentIndex'] as num).toInt() - 1,
-              );
-              final decodedMilliseconds = math.min(
-                audioDuration.inMilliseconds,
-                ((progress['windowEnd'] as num).toDouble() * 1000).round(),
-              );
-              lastProgressChunkIndex = math.max(
-                lastProgressChunkIndex,
-                chunkIndex,
-              );
-              if (expectedLastProgressChunkIndex >= 0 &&
-                  lastProgressChunkIndex >= expectedLastProgressChunkIndex &&
-                  !lastProgressCompleter.isCompleted) {
-                lastProgressCompleter.complete();
-              }
-              _emitExtractionProgress(
-                text: progress['text'] as String? ?? '',
-                tokens: tokens,
-                timestamps: timestamps,
-                decodedDuration: Duration(milliseconds: decodedMilliseconds),
-                audioDuration: audioDuration,
-                chunkIndex: chunkIndex,
-                onProgress: onProgress,
-              );
-            } catch (error, stackTrace) {
-              debugPrintStack(
-                label: '$_asrLogPrefix invalid QNN progress event: $error',
-                stackTrace: stackTrace,
-              );
-            }
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            debugPrintStack(
-              label: '$_asrLogPrefix QNN progress stream failed: $error',
-              stackTrace: stackTrace,
-            );
-          },
-        );
-    try {
-      // Let the EventChannel listener reach Android before native inference starts.
-      await Future<void>.delayed(Duration.zero);
-      final encoded = await _benchmarkChannel
-          .invokeMethod<String>('runQnnWaveBenchmark', {
-            'contextPath': contextPath,
-            'vocabPath': vocabPath,
-            'wavPath': wavPath,
-            'requestId': requestId,
-          });
-      if (encoded == null || encoded.isEmpty) {
-        throw StateError('Android QNN benchmark returned no result.');
-      }
-      final json = jsonDecode(encoded) as Map<String, Object?>;
-      if (json['htpBackendConfirmed'] != true ||
-          json['cpuFallbackExcluded'] != true) {
-        throw StateError('QNN result did not confirm HTP execution: $encoded');
-      }
-      final tokens = (json['tokens'] as List<Object?>).cast<String>();
-      final timestamps = (json['timestamps'] as List<Object?>)
-          .map((value) => (value as num).toDouble())
-          .toList(growable: false);
-      final windows = (json['windows'] as List<Object?>)
-          .cast<Map<String, Object?>>()
-          .map((window) => _decodedWindowFromJson(window))
-          .toList(growable: false);
-      final text = json['text'] as String? ?? '';
-      expectedLastProgressChunkIndex = windows.length - 1;
-      if (lastProgressChunkIndex < expectedLastProgressChunkIndex) {
-        await Future.any<void>([
-          lastProgressCompleter.future,
-          Future<void>.delayed(const Duration(seconds: 1)),
-        ]);
-      }
-      if (lastProgressChunkIndex < expectedLastProgressChunkIndex) {
-        _emitExtractionProgress(
-          text: text,
-          tokens: tokens,
-          timestamps: timestamps,
-          decodedDuration: audioDuration,
-          audioDuration: audioDuration,
-          chunkIndex: windows.isEmpty ? 0 : windows.length - 1,
-          onProgress: onProgress,
-        );
-      }
-      debugPrint('$_asrLogPrefix Android QNN result: $encoded');
-      return _DecodedWaveResult(
-        text: text,
-        tokens: tokens,
-        timestamps: timestamps,
-        windows: windows,
-      );
-    } finally {
-      await progressSubscription.cancel();
+    final encoded = await _benchmarkChannel.invokeMethod<String>(
+      'runQnnWaveBenchmark',
+      {'contextPath': contextPath, 'vocabPath': vocabPath, 'wavPath': wavPath},
+    );
+    if (encoded == null || encoded.isEmpty) {
+      throw StateError('Android QNN benchmark returned no result.');
     }
+    final json = jsonDecode(encoded) as Map<String, Object?>;
+    if (json['htpBackendConfirmed'] != true ||
+        json['cpuFallbackExcluded'] != true) {
+      throw StateError('QNN result did not confirm HTP execution: $encoded');
+    }
+    final tokens = (json['tokens'] as List<Object?>).cast<String>();
+    final timestamps = (json['timestamps'] as List<Object?>)
+        .map((value) => (value as num).toDouble())
+        .toList(growable: false);
+    final windows = (json['windows'] as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .map((window) => _decodedWindowFromJson(window))
+        .toList(growable: false);
+    final text = json['text'] as String? ?? '';
+    _emitExtractionProgress(
+      text: text,
+      tokens: tokens,
+      timestamps: timestamps,
+      decodedDuration: audioDuration,
+      audioDuration: audioDuration,
+      chunkIndex: windows.isEmpty ? 0 : windows.length - 1,
+      onProgress: onProgress,
+    );
+    debugPrint('$_asrLogPrefix Android QNN result: $encoded');
+    return _DecodedWaveResult(
+      text: text,
+      tokens: tokens,
+      timestamps: timestamps,
+      windows: windows,
+    );
   }
 
   Future<_DecodedWaveResult> _runWaveDecodeInBackground({
