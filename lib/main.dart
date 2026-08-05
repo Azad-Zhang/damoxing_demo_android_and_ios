@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import 'services/parakeet_asr_service.dart';
@@ -16,7 +14,7 @@ class BenchmarkApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试',
+      title: 'INT4 字幕性能测试',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF087F68),
@@ -90,21 +88,15 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               progress.audioDuration.inMilliseconds;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试'),
-      ),
+      appBar: AppBar(title: const Text('INT4 字幕性能测试')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
             _InfoCard(
               icon: Icons.memory,
-              title: Platform.isAndroid
-                  ? 'NVIDIA Parakeet TDT 0.6B · QNN Mixed W4/W8 A16'
-                  : 'NVIDIA Parakeet TDT 0.6B · INT4',
-              subtitle: Platform.isAndroid
-                  ? 'HTP v73 强制推理 · 20s 固定窗口 · 禁止 CPU/Vulkan 回退'
-                  : '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
+              title: 'NVIDIA Parakeet TDT 0.6B · INT4',
+              subtitle: '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
             ),
             const SizedBox(height: 14),
             Container(
@@ -132,16 +124,14 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               const SizedBox(height: 8),
               Text(
                 progress == null
-                    ? '正在加载 QNN context 并初始化 HTP...'
+                    ? '正在复制模型并初始化推理...'
                     : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}',
               ),
             ] else
               Text(
                 _error ??
                     (result == null
-                        ? Platform.isAndroid
-                              ? '点击下方按钮开始 HTP 字幕提取。'
-                              : '点击下方按钮开始固定样本测试。'
+                        ? '点击下方按钮开始固定样本测试。'
                         : '测试完成，原始字幕和最终上屏文件已保存。'),
                 style: TextStyle(
                   color: _error == null

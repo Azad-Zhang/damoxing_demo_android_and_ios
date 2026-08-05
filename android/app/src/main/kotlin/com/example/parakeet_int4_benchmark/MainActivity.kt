@@ -2,22 +2,16 @@ package com.example.parakeet_int4_benchmark
 
 import android.content.res.AssetManager
 import android.os.Build
-import android.util.Log
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
-import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        Thread {
-            val probe = QnnHtpProbe.run(applicationContext)
-            Log.i("QnnHtpProbe", JSONObject(probe).toString())
-        }.start()
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "parakeet_asr/benchmark",
@@ -37,37 +31,6 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("outputPath"),
                     result,
                 )
-                "probeQnnHtp" -> Thread {
-                    try {
-                        val probe = QnnHtpProbe.run(applicationContext)
-                        runOnUiThread { result.success(probe) }
-                    } catch (error: Throwable) {
-                        runOnUiThread {
-                            result.error("qnn_probe_failed", error.message, error.toString())
-                        }
-                    }
-                }.start()
-                "getQnnDeploymentInfo" -> result.success(
-                    ParakeetQnnBridge.deploymentInfo(applicationContext),
-                )
-                "runQnnWaveBenchmark" -> Thread {
-                    try {
-                        val contextPath = requireNotNull(call.argument<String>("contextPath"))
-                        val vocabPath = requireNotNull(call.argument<String>("vocabPath"))
-                        val wavPath = requireNotNull(call.argument<String>("wavPath"))
-                        val json = ParakeetQnnBridge.runWave(
-                            applicationContext,
-                            contextPath,
-                            vocabPath,
-                            wavPath,
-                        )
-                        runOnUiThread { result.success(json) }
-                    } catch (error: Throwable) {
-                        runOnUiThread {
-                            result.error("qnn_inference_failed", error.message, error.toString())
-                        }
-                    }
-                }.start()
                 else -> result.notImplemented()
             }
         }
