@@ -41,10 +41,22 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
 
   final _service = ParakeetAsrService();
   ParakeetBenchmarkResult? _result;
+  BenchmarkComputeCapability? _computeCapability;
   MemoryPressureSample? _memory;
   ParakeetExtractionProgress? _progress;
   String? _error;
   var _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadComputeCapability();
+  }
+
+  Future<void> _loadComputeCapability() async {
+    final capability = await _service.loadComputeCapability();
+    if (mounted) setState(() => _computeCapability = capability);
+  }
 
   Future<void> _runBenchmark() async {
     if (_running) return;
@@ -80,7 +92,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   Widget build(BuildContext context) {
     final result = _result;
     final progress = _progress;
-    final transcript = result?.text ?? progress?.text ?? '运行后在这里增量显示识别结果。';
+    final transcript = result?.text ?? progress?.text;
     final fraction =
         progress == null || progress.audioDuration.inMilliseconds == 0
         ? null
@@ -96,26 +108,18 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             _InfoCard(
               icon: Icons.memory,
               title: 'NVIDIA Parakeet TDT 0.6B · INT4',
-              subtitle: '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
+              subtitle: _computeCapability == null
+                  ? '正在检测鸿蒙端加速能力...\n'
+                        '当前推理主链：${ParakeetAsrService.computeProvider}。\n'
+                        '20s 主窗口 + 2s 左重叠。'
+                  : '${_computeCapability!.hasNnrtAccelerator ? '已发现 NNRT 加速器' : '未发现 NNRT 加速器'}\n'
+                        '${_computeCapability!.summary}\n'
+                        '${_computeCapability!.nnrtProbeSummary.isEmpty ? '' : '${_computeCapability!.nnrtProbeSummary}\n'}'
+                        '当前推理主链：${ParakeetAsrService.computeProvider}。\n'
+                        '20s 主窗口 + 2s 左重叠。',
             ),
             const SizedBox(height: 14),
-            Container(
-              constraints: const BoxConstraints(minHeight: 150),
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: const Color(0xFF14201C),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: SelectableText(
-                transcript,
-                style: const TextStyle(
-                  color: Color(0xE6FFFFFF),
-                  fontSize: 17,
-                  height: 1.45,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            _TranscriptPanel(transcript: transcript, running: _running),
             const SizedBox(height: 12),
             if (_running) ...[
               LinearProgressIndicator(
@@ -125,7 +129,10 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               Text(
                 progress == null
                     ? '正在复制模型并初始化推理...'
-                    : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}',
+                    : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}'
+                          ' · 第 ${progress.chunkIndex + 1} 窗口 '
+                          '${_precise(progress.windowElapsed)}'
+                          ' · ${progress.wordCount} 词',
               ),
             ] else
               Text(
@@ -159,6 +166,44 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TranscriptPanel extends StatelessWidget {
+  const _TranscriptPanel({required this.transcript, required this.running});
+
+  static const _runningTailCharacters = 1800;
+
+  final String? transcript;
+  final bool running;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = transcript ?? '运行后在这里增量显示识别结果。';
+    final visibleValue = running && value.length > _runningTailCharacters
+        ? '…${value.substring(value.length - _runningTailCharacters)}'
+        : value;
+    const textStyle = TextStyle(
+      color: Color(0xE6FFFFFF),
+      fontSize: 17,
+      height: 1.45,
+      fontWeight: FontWeight.w600,
+    );
+
+    return Container(
+      height: 300,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFF14201C),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: SingleChildScrollView(
+        reverse: running,
+        child: running
+            ? Text(visibleValue, style: textStyle)
+            : SelectableText(visibleValue, style: textStyle),
       ),
     );
   }

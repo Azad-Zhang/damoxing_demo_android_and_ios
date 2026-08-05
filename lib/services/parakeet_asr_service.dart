@@ -23,15 +23,19 @@ class ParakeetExtractionProgress {
     required this.text,
     required this.decodedDuration,
     required this.audioDuration,
-    required this.words,
+    required this.wordCount,
     required this.chunkIndex,
+    required this.windowElapsed,
+    required this.cumulativeElapsed,
   });
 
   final String text;
   final Duration decodedDuration;
   final Duration audioDuration;
-  final List<TimedWord> words;
+  final int wordCount;
   final int chunkIndex;
+  final Duration windowElapsed;
+  final Duration cumulativeElapsed;
 }
 
 class MemoryPressureSample {
@@ -273,6 +277,10 @@ String _formatPreciseDuration(Duration value) {
 
 String _formatSeconds(double value) {
   return value.toStringAsFixed(value.abs() >= 100 ? 1 : 2);
+}
+
+String _formatMegabytes(int bytes) {
+  return (bytes / (1024 * 1024)).toStringAsFixed(1);
 }
 
 class _DecodedWaveResult {
@@ -1456,10 +1464,52 @@ class _BenchmarkDeviceInfo {
   const _BenchmarkDeviceInfo({
     required this.platform,
     required this.deviceName,
+    required this.nnrtDevices,
   });
 
   final String platform;
   final String deviceName;
+  final List<BenchmarkNnrtDevice> nnrtDevices;
+}
+
+class BenchmarkNnrtDevice {
+  const BenchmarkNnrtDevice({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.typeName,
+  });
+
+  final String id;
+  final String name;
+  final int type;
+  final String typeName;
+
+  bool get isAccelerator => type == 3;
+}
+
+class BenchmarkComputeCapability {
+  const BenchmarkComputeCapability({
+    required this.platform,
+    required this.deviceName,
+    required this.nnrtDevices,
+    required this.nnrtProbeSummary,
+  });
+
+  final String platform;
+  final String deviceName;
+  final List<BenchmarkNnrtDevice> nnrtDevices;
+  final String nnrtProbeSummary;
+
+  bool get hasNnrtAccelerator =>
+      nnrtDevices.any((device) => device.isAccelerator);
+
+  String get summary {
+    if (nnrtDevices.isEmpty) return '未枚举到 NNRT 设备';
+    return nnrtDevices
+        .map((device) => '${device.typeName}: ${device.name} (id=${device.id})')
+        .join(' · ');
+  }
 }
 
 class _WordErrorRateSummary {
@@ -1546,6 +1596,7 @@ Future<_BenchmarkDeviceInfo> _loadBenchmarkDeviceInfo() async {
       return _BenchmarkDeviceInfo(
         platform: value['platform'] as String? ?? _platformLabel(),
         deviceName: value['deviceName'] as String? ?? Platform.localHostname,
+        nnrtDevices: _parseNnrtDevices(value['nnrtDevices']),
       );
     }
   } catch (_) {
@@ -1554,7 +1605,22 @@ Future<_BenchmarkDeviceInfo> _loadBenchmarkDeviceInfo() async {
   return _BenchmarkDeviceInfo(
     platform: _platformLabel(),
     deviceName: Platform.localHostname,
+    nnrtDevices: const [],
   );
+}
+
+List<BenchmarkNnrtDevice> _parseNnrtDevices(Object? value) {
+  if (value is! List) return const [];
+  return [
+    for (final item in value)
+      if (item is Map)
+        BenchmarkNnrtDevice(
+          id: item['id']?.toString() ?? '',
+          name: item['name']?.toString() ?? '',
+          type: item['type'] as int? ?? 0,
+          typeName: item['typeName']?.toString() ?? 'OTHERS',
+        ),
+  ];
 }
 
 @visibleForTesting
@@ -1585,13 +1651,26 @@ class ParakeetAsrService {
   ParakeetAsrService();
 
   static const int sampleRate = 16000;
-  static const int _decodeThreads = 1;
+  static const int _decodeThreads = int.fromEnvironment(
+    'PARAKEET_DECODE_THREADS',
+    defaultValue: 1,
+  );
+  static const bool _useGpu = bool.fromEnvironment(
+    'PARAKEET_USE_GPU',
+    defaultValue: false,
+  );
+  static const String _gpuBackend = String.fromEnvironment(
+    'PARAKEET_GPU_BACKEND',
+    defaultValue: 'Vulkan',
+  );
   static const Duration offlineChunkDuration = Duration(seconds: 20);
   static const Duration offlineChunkBuffer = Duration(seconds: 2);
   static const String modelName = 'NVIDIA-Parakeet-TDT-0.6B-v2-Q4_K';
   static const String modelParameterCount = '0.6B';
   static const String modelQuantization = 'Int4';
-  static const String computeProvider = 'CPU / 单线程（Android 实测最快）';
+  static const String computeProvider = _useGpu
+      ? 'Vulkan GPU + ARMv8.2 CPU fallback / $_decodeThreads 线程'
+      : 'ARMv8.2 dotprod CPU / $_decodeThreads 线程';
   static const String modelSha256 =
       '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518';
   static const String _modelAssetPath =
@@ -1599,8 +1678,17 @@ class ParakeetAsrService {
   static const String _configuredDeviceName = String.fromEnvironment(
     'BENCHMARK_DEVICE_NAME',
   );
-
   Future<_BenchmarkDeviceInfo>? _deviceInfoFuture;
+
+  Future<BenchmarkComputeCapability> loadComputeCapability() async {
+    final info = await (_deviceInfoFuture ??= _loadBenchmarkDeviceInfo());
+    return BenchmarkComputeCapability(
+      platform: info.platform,
+      deviceName: info.deviceName,
+      nnrtDevices: info.nnrtDevices,
+      nnrtProbeSummary: 'NNRT/NPU 仅完成设备枚举，未计入本轮性能结果。',
+    );
+  }
 
   Future<ParakeetBenchmarkResult> runWaveAssetBenchmark({
     String assetPath = 'assets/benchmark/input_16k_mono.wav',
@@ -1894,6 +1982,9 @@ class ParakeetAsrService {
         'engine': 'CrispASR 0.8.23',
         'decodeThreads': _decodeThreads,
         'cpuCountUsed': cpuCountUsed,
+        'useGpu': _useGpu,
+        'gpuBackend': _useGpu ? _gpuBackend : null,
+        'computeProvider': computeProvider,
       },
       'timing': {
         'firstSegmentAppearanceMs': firstSegmentElapsedMs,
@@ -1926,6 +2017,9 @@ class ParakeetAsrService {
         'token_count': merged.tokens.length,
         'decode_strategy': 'background_isolate_primary_window_overlap',
         'decode_threads': _decodeThreads,
+        'use_gpu': _useGpu,
+        'gpu_backend': _useGpu ? _gpuBackend : null,
+        'compute_provider': computeProvider,
         'cpu_count_used': cpuCountUsed,
         'logical_processor_count': logicalProcessorCount,
         'chunk_seconds': offlineChunkDuration.inMilliseconds / 1000,
@@ -2033,6 +2127,9 @@ class ParakeetAsrService {
     late final StreamSubscription<dynamic> messageSubscription;
     late final StreamSubscription<dynamic> errorSubscription;
     late final StreamSubscription<dynamic> exitSubscription;
+    final progressText = StringBuffer();
+    final progressTokens = <String>[];
+    final progressTimestamps = <double>[];
 
     void closePorts() {
       receivePort.close();
@@ -2052,33 +2149,58 @@ class ParakeetAsrService {
         );
         memoryMonitor.add(sample);
       } else if (type == 'progress') {
-        final text = message['text'] as String;
-        final tokens = (message['tokens'] as List<Object?>).cast<String>();
-        final timestamps = (message['timestamps'] as List<Object?>)
+        final windowTokens = (message['tokens'] as List<Object?>)
+            .cast<String>();
+        final windowTimestamps = (message['timestamps'] as List<Object?>)
             .map((value) => (value as num).toDouble())
             .toList();
+        for (final token in windowTokens) {
+          progressTokens.add(token);
+          _appendTokenToTranscript(progressText, token);
+        }
+        progressTimestamps.addAll(windowTimestamps);
+        final chunkIndex = message['chunk_index'] as int;
+        final windowElapsed = Duration(
+          milliseconds: message['window_elapsed_ms'] as int,
+        );
+        final cumulativeElapsed = Duration(
+          milliseconds: message['completed_at_ms'] as int,
+        );
+        final currentRssBytes = ProcessInfo.currentRss;
+        debugPrint(
+          '$_asrLogPrefix 窗口 ${chunkIndex + 1} 完成: '
+          '${windowElapsed.inMilliseconds}ms, '
+          '累计 ${cumulativeElapsed.inMilliseconds}ms, '
+          '音频 ${message['decoded_ms']}ms, '
+          'RSS ${_formatMegabytes(currentRssBytes)} MB',
+        );
         _emitExtractionProgress(
-          text: text,
-          tokens: tokens,
-          timestamps: timestamps,
+          text: progressText.toString(),
+          wordCount: progressTokens.length,
           decodedDuration: Duration(milliseconds: message['decoded_ms'] as int),
           audioDuration: audioDuration,
-          chunkIndex: message['chunk_index'] as int,
+          chunkIndex: chunkIndex,
+          windowElapsed: windowElapsed,
+          cumulativeElapsed: cumulativeElapsed,
           onProgress: onProgress,
         );
       } else if (type == 'done') {
-        final tokens = (message['tokens'] as List<Object?>).cast<String>();
-        final timestamps = (message['timestamps'] as List<Object?>)
-            .map((value) => (value as num).toDouble())
-            .toList();
         final windows = (message['windows'] as List<Object?>)
             .cast<Map<Object?, Object?>>()
             .map(_decodedWindowFromJson)
             .toList();
+        final tokens = <String>[for (final window in windows) ...window.tokens];
+        final timestamps = <double>[
+          for (final window in windows) ...window.timestamps,
+        ];
+        final text = StringBuffer();
+        for (final token in tokens) {
+          _appendTokenToTranscript(text, token);
+        }
         if (!completer.isCompleted) {
           completer.complete(
             _DecodedWaveResult(
-              text: message['text'] as String,
+              text: text.toString(),
               tokens: tokens,
               timestamps: timestamps,
               windows: windows,
@@ -2121,6 +2243,8 @@ class ParakeetAsrService {
         'chunk_ms': offlineChunkDuration.inMilliseconds,
         'overlap_ms': offlineChunkBuffer.inMilliseconds,
         'decode_threads': _decodeThreads,
+        'use_gpu': _useGpu,
+        'gpu_backend': _gpuBackend,
       },
       debugName: 'parakeet-asr-decode',
       onError: errorPort.sendPort,
@@ -2140,29 +2264,27 @@ class ParakeetAsrService {
 
   void _emitExtractionProgress({
     required String text,
-    required List<String> tokens,
-    required List<double> timestamps,
+    required int wordCount,
     required Duration decodedDuration,
     required Duration audioDuration,
     required int chunkIndex,
+    required Duration windowElapsed,
+    required Duration cumulativeElapsed,
     required ExtractionProgress? onProgress,
   }) {
     if (onProgress == null) {
       return;
     }
 
-    final decodedSeconds = decodedDuration.inMilliseconds / 1000;
     onProgress(
       ParakeetExtractionProgress(
         text: text.trim(),
         decodedDuration: decodedDuration,
         audioDuration: audioDuration,
-        words: buildTimedWords(
-          tokens: tokens,
-          timestamps: timestamps,
-          audioSeconds: decodedSeconds,
-        ),
+        wordCount: wordCount,
         chunkIndex: chunkIndex,
+        windowElapsed: windowElapsed,
+        cumulativeElapsed: cumulativeElapsed,
       ),
     );
   }
@@ -2179,7 +2301,10 @@ class ParakeetAsrService {
         message['model_path']! as String,
         backend: 'parakeet',
         nThreads: message['decode_threads']! as int,
-        useGpu: false,
+        useGpu: message['use_gpu']! as bool,
+        gpuBackend: message['use_gpu']! as bool
+            ? message['gpu_backend']! as String
+            : null,
         verbosity: 1,
       );
       memoryMonitor.capture(label: 'isolate:model:ready');
@@ -2205,9 +2330,6 @@ class ParakeetAsrService {
         memoryMonitor.capture(label: 'isolate:decode:complete');
         sendPort.send({
           'type': 'done',
-          'text': result.text,
-          'tokens': result.tokens,
-          'timestamps': result.timestamps,
           'windows': result.windows.map((window) => window.toJson()).toList(),
         });
       } finally {
@@ -2242,9 +2364,6 @@ class ParakeetAsrService {
     );
     final overlapSamples = sampleRate * overlapDuration.inMilliseconds ~/ 1000;
     final totalSamples = dataLength ~/ blockAlign;
-    final text = StringBuffer();
-    final tokens = <String>[];
-    final timestamps = <double>[];
     final windows = <_DecodedWindowResult>[];
 
     final converter = _Pcm16ToFloatConverter();
@@ -2305,11 +2424,8 @@ class ParakeetAsrService {
             if (globalTimestamp > windowEndSeconds + 0.02) continue;
             final token = _crispasrWordToken(word.text);
             if (token.isEmpty) continue;
-            tokens.add(token);
-            timestamps.add(globalTimestamp);
             windowTokens.add(token);
             windowTimestamps.add(globalTimestamp);
-            _appendTokenToTranscript(text, token);
             _appendTokenToTranscript(windowText, token);
           }
         }
@@ -2339,12 +2455,13 @@ class ParakeetAsrService {
         );
         sendPort.send({
           'type': 'progress',
-          'text': text.toString(),
-          'tokens': List<String>.of(tokens),
-          'timestamps': List<double>.of(timestamps),
+          'tokens': windowTokens,
+          'timestamps': windowTimestamps,
           'decoded_ms': decodedDuration.inMilliseconds,
           'audio_duration_ms': audioDuration.inMilliseconds,
           'chunk_index': chunkIndex,
+          'window_elapsed_ms': windowWatch.elapsedMilliseconds,
+          'completed_at_ms': windowSequenceWatch.elapsedMilliseconds,
         });
 
         await Future<void>.delayed(Duration.zero);
@@ -2353,6 +2470,14 @@ class ParakeetAsrService {
       await raf.close();
     }
 
+    final tokens = <String>[for (final window in windows) ...window.tokens];
+    final timestamps = <double>[
+      for (final window in windows) ...window.timestamps,
+    ];
+    final text = StringBuffer();
+    for (final token in tokens) {
+      _appendTokenToTranscript(text, token);
+    }
     return _DecodedWaveResult(
       text: text.toString(),
       tokens: tokens,

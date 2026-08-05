@@ -21,6 +21,9 @@ migration:
     - platform: ios
       create_revision: 559ffa3f75e7402d65a8def9c28389a9b2e6fe42
       base_revision: 559ffa3f75e7402d65a8def9c28389a9b2e6fe42
+    - platform: ohos
+      create_revision: eea47c62cc5ff1000db068306ffe7279d53e889b
+      base_revision: eea47c62cc5ff1000db068306ffe7279d53e889b
 
   # User provided section
 

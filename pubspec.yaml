@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.12.0
+  sdk: '>=3.11.0 <4.0.0'
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -61,6 +61,7 @@ flutter:
     - assets/benchmark/input_16k_mono.wav
     - assets/benchmark/pua0_reference.txt
     - assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf
+    - assets/parakeet_tdt_nnrt/decoder_joint_fp32.ms
 
   # To add assets to your application, add an assets section, like this:
   # assets:

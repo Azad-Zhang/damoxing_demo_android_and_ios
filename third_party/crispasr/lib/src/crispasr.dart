@@ -397,11 +397,11 @@ RegistryBundle? registryDefaultBundle(String backend, {DynamicLibrary? lib}) {
   final info = lib.lookupFunction<
       Int32 Function(Pointer<Utf8>, Pointer<Uint8>, Int32, Pointer<Uint8>,
           Int32, Pointer<Int32>),
-      int Function(Pointer<Utf8>, Pointer<Uint8>, int, Pointer<Uint8>,
-          int, Pointer<Int32>)>(infoSymbol);
+      int Function(Pointer<Utf8>, Pointer<Uint8>, int, Pointer<Uint8>, int,
+          Pointer<Int32>)>(infoSymbol);
   try {
-    final count = info(backendPtr, canonicalBuf, 256, licenseBuf, 1024,
-        requiresAcceptancePtr);
+    final count = info(
+        backendPtr, canonicalBuf, 256, licenseBuf, 1024, requiresAcceptancePtr);
     if (count == 0) return null;
     if (count < 0) {
       throw StateError('Default registry bundle lookup failed (rc=$count).');
@@ -422,8 +422,7 @@ RegistryBundle? registryDefaultBundle(String backend, {DynamicLibrary? lib}) {
         final rc = artifactFn(backendPtr, index, kindPtr, filenameBuf, 256,
             urlBuf, 2048, sizeBuf, 64);
         if (rc != 0 || kindPtr.value < 0 || kindPtr.value > 2) {
-          throw StateError(
-              'Default registry bundle artifact $index failed '
+          throw StateError('Default registry bundle artifact $index failed '
               '(rc=$rc, kind=${kindPtr.value}).');
         }
         artifacts.add(RegistryArtifact(
@@ -2320,6 +2319,7 @@ class CrispasrSession {
     String modelPath, {
     int nThreads = 4,
     bool useGpu = true,
+    String? gpuBackend,
     int verbosity = 0,
 
     /// CrispASR 0.6.2+: enable flash-attention on backends that have
@@ -2339,6 +2339,22 @@ class CrispasrSession {
       throw UnsupportedError(
           'crispasr_session_open_with_params missing — needs CrispASR 0.6.1+. '
           'Use CrispasrSession.open() for older builds.');
+    }
+    if (gpuBackend != null && gpuBackend.isNotEmpty) {
+      if (!lib.providesSymbol('crispasr_set_gpu_backend')) {
+        throw UnsupportedError(
+          'crispasr_set_gpu_backend missing — this CrispASR build cannot '
+          'select the requested $gpuBackend backend.',
+        );
+      }
+      final backendPtr = gpuBackend.toNativeUtf8();
+      try {
+        final setGpuBackend = lib.lookupFunction<Void Function(Pointer<Utf8>),
+            void Function(Pointer<Utf8>)>('crispasr_set_gpu_backend');
+        setGpuBackend(backendPtr);
+      } finally {
+        calloc.free(backendPtr);
+      }
     }
     // ABI struct layout (see crispasr_open_params_v1 in
     // src/crispasr_c_api.cpp): int32 abi_version, n_threads, use_gpu,
@@ -3943,12 +3959,12 @@ class CrispasrSession {
   /// [attestation] is a human-readable affirmation recorded for audit.
   void acceptMarkingResponsibility([String attestation = '']) {
     if (_closed) throw StateError('CrispasrSession is closed');
-    if (!_lib.providesSymbol('crispasr_session_accept_marking_responsibility')) {
+    if (!_lib
+        .providesSymbol('crispasr_session_accept_marking_responsibility')) {
       throw UnsupportedError(
           'marking-attestation API not available in this libcrispasr build');
     }
-    final fn = _lib.lookupFunction<
-        Int32 Function(Pointer<Void>, Pointer<Utf8>),
+    final fn = _lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Utf8>),
         int Function(Pointer<Void>, Pointer<Utf8>)>(
       'crispasr_session_accept_marking_responsibility',
     );
