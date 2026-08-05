@@ -4,10 +4,6 @@ import android.content.Context
 import android.system.Os
 import java.io.File
 
-internal fun interface WindowProgressListener {
-    fun onWindow(payload: String)
-}
-
 internal object ParakeetQnnBridge {
     private const val contextFileName =
         "parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin"
@@ -45,7 +41,6 @@ internal object ParakeetQnnBridge {
         contextPath: String,
         vocabPath: String,
         wavPath: String,
-        progressListener: WindowProgressListener,
     ): String {
         check(nativeLoaded) { "libparakeet_qnn.so could not be loaded" }
         val nativeLibraryDirectory = context.applicationInfo.nativeLibraryDir
@@ -56,13 +51,12 @@ internal object ParakeetQnnBridge {
         )
         System.loadLibrary("cdsprpc")
         System.loadLibrary("QnnHtpV73Stub")
-        return nativeRunWave(contextPath, vocabPath, wavPath, progressListener)
+        return nativeRunWave(contextPath, vocabPath, wavPath)
     }
 
     private external fun nativeRunWave(
         contextPath: String,
         vocabPath: String,
         wavPath: String,
-        progressListener: WindowProgressListener,
     ): String
 }
