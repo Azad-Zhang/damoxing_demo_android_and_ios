@@ -20,5 +20,13 @@
       "dlbc": 1,
       "weights_packing": true
     }
+  ],
+  "devices": [
+    {
+      "device_id": 0,
+      "soc_model": 43,
+      "dsp_arch": "v73",
+      "pd_session": "unsigned"
+    }
   ]
 }
