@@ -4,39 +4,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val qnnSdkRoot = providers.environmentVariable("QNN_SDK_ROOT").orNull
-val qnnHtpArch = providers.environmentVariable("QNN_HTP_ARCH").orElse("v73").get()
-val generatedQnnJniLibs = layout.buildDirectory.dir("generated/qnnJniLibs")
-val stageQnnRuntime by tasks.registering(Sync::class) {
-    into(generatedQnnJniLibs.map { it.dir("arm64-v8a") })
-
-    if (qnnSdkRoot != null) {
-        from(fileTree("$qnnSdkRoot/lib/aarch64-android")) {
-            include("libQnnSystem.so")
-            include("libQnnHtp.so")
-            include("libQnnHtpV${qnnHtpArch.removePrefix("v")}Stub.so")
-        }
-        from(fileTree("$qnnSdkRoot/lib/hexagon-$qnnHtpArch/unsigned")) {
-            include("libQnnHtpV*Skel.so")
-        }
-    }
-
-    doFirst {
-        if (qnnSdkRoot == null) {
-            logger.lifecycle(
-                "QNN_SDK_ROOT is not set; building without Qualcomm QNN/HTP runtime libraries.",
-            )
-        } else {
-            val sdkRoot = file(qnnSdkRoot)
-            require(sdkRoot.isDirectory) {
-                "QNN_SDK_ROOT does not point to a directory: $qnnSdkRoot"
-            }
-            logger.lifecycle(
-                "Staging Qualcomm QNN/HTP $qnnHtpArch runtime from $qnnSdkRoot",
-            )
-        }
-    }
-}
+val crispAsrSourceRoot = providers.environmentVariable("CRISPASR_SOURCE_ROOT").orNull
+    ?: error("CRISPASR_SOURCE_ROOT must point to the CrispASR 0.8.25 source tree")
 
 android {
     namespace = "com.example.parakeet_int4_benchmark"
@@ -53,18 +22,19 @@ android {
         applicationId = "com.example.parakeet_int4_benchmark"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 28
+        minSdk = 29
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
         }
 
         externalNativeBuild {
             cmake {
-                arguments += "-DQNN_SDK_ROOT=${qnnSdkRoot ?: ""}"
+                arguments += "-DCRISPASR_SOURCE_ROOT=$crispAsrSourceRoot"
                 cppFlags += listOf("-std=c++17", "-O3", "-ffast-math")
             }
         }
@@ -72,7 +42,7 @@ android {
 
     externalNativeBuild {
         cmake {
-            path = file("../native/qnn/CMakeLists.txt")
+            path = file("../native/nnapi/CMakeLists.txt")
             version = "3.22.1"
         }
     }
@@ -80,14 +50,10 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += "**/libQnnHtpV*Skel.so"
             excludes += setOf(
                 "**/armeabi-v7a/**",
                 "**/x86_64/**",
                 "**/libVkLayer_khronos_validation.so",
-                "**/libcrispasr.so",
-                "**/libggml*.so",
-                "**/libomp.so",
             )
         }
     }
@@ -97,10 +63,6 @@ android {
         ignoreAssetsPattern = "parakeet-tdt-0.6b-v2-q3_k.gguf"
     }
 
-    sourceSets {
-        getByName("main").jniLibs.srcDir(generatedQnnJniLibs.get().asFile)
-    }
-
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -108,13 +70,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-}
-
-tasks.matching {
-    it.name.startsWith("merge") &&
-        (it.name.endsWith("NativeLibs") || it.name.endsWith("JniLibFolders"))
-}.configureEach {
-    dependsOn(stageQnnRuntime)
 }
 
 tasks.withType<Copy>().configureEach {
@@ -133,4 +88,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

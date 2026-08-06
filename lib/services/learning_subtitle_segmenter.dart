@@ -2,8 +2,11 @@ import 'subtitle_tools.dart';
 
 class LearningSubtitleSegmenter {
   static const int _idealMaxWords = 20;
+  static const int _semanticMaxWords = 26;
   static const int _comfortableWords = 12;
   static const Duration _idealMaxDuration = Duration(seconds: 10);
+  static const Duration _semanticMaxDuration = Duration(seconds: 12);
+  static const Duration _directQuotePause = Duration(milliseconds: 600);
   static const int _maxUnpunctuatedWords = 16;
   static const int _minStandaloneWords = 3;
   static const Duration _unpunctuatedSentencePause = Duration(
@@ -11,7 +14,7 @@ class LearningSubtitleSegmenter {
   );
 
   List<List<TimedWord>> segmentWords(List<TimedWord> words) {
-    final timeline = _cleanWords(words);
+    final timeline = _filterLearningOnlyWords(_cleanWords(words));
     if (timeline.isEmpty) {
       return const [];
     }
@@ -33,26 +36,35 @@ class LearningSubtitleSegmenter {
     final cleaned = <TimedWord>[];
     Duration? previousEnd;
 
-    for (final word in expanded) {
+    for (var i = 0; i < expanded.length; i++) {
+      final word = expanded[i];
       var start = word.start;
       var end = word.end;
 
-      if (end < start) {
-        continue;
-      }
-      if (end == start) {
+      if (end <= start) {
         if (cleaned.isEmpty) {
-          continue;
+          final next = i + 1 < expanded.length ? expanded[i + 1] : null;
+          start = start < end ? start : end;
+          if (start.isNegative) start = Duration.zero;
+          end = next != null && next.start > start
+              ? next.start
+              : next != null && next.end > start
+              ? next.end
+              : start + const Duration(milliseconds: 1);
+        } else {
+          final previous = cleaned.last;
+          start = previous.start;
+          end = previous.end;
         }
-        final previous = cleaned.last;
-        start = previous.start;
-        end = end > previous.end ? end : previous.end;
       } else if (cleaned.isNotEmpty &&
           start == cleaned.last.start &&
           end == cleaned.last.end) {
         // Preserve shared highlight ranges for adjacent zero-duration repairs.
       } else if (previousEnd != null && start < previousEnd) {
         start = previousEnd;
+        if (end <= start) {
+          end = start + const Duration(milliseconds: 1);
+        }
       }
 
       if (end <= start) {
@@ -70,6 +82,109 @@ class LearningSubtitleSegmenter {
     }
 
     return cleaned;
+  }
+
+  List<TimedWord> _filterLearningOnlyWords(List<TimedWord> words) {
+    final excluded = <int>{};
+    for (var index = 0; index < words.length; index++) {
+      if (_isStageDirection(words[index])) excluded.add(index);
+    }
+
+    for (var index = 0; index < words.length; index++) {
+      if (!_isStageDirection(words[index])) continue;
+      var stageEnd = index;
+      while (stageEnd + 1 < words.length &&
+          _isStageDirection(words[stageEnd + 1])) {
+        stageEnd++;
+      }
+      final speechStart = stageEnd + 1;
+      if (speechStart >= words.length ||
+          words[speechStart].start - words[stageEnd].end <
+              const Duration(seconds: 2)) {
+        index = stageEnd;
+        continue;
+      }
+      var speechEnd = speechStart;
+      while (speechEnd + 1 < words.length &&
+          !_endsSentence(words[speechEnd].text)) {
+        speechEnd++;
+      }
+      if (speechEnd - speechStart + 1 > 2 ||
+          !_endsSentence(words[speechEnd].text)) {
+        index = stageEnd;
+        continue;
+      }
+      final repeatStart = speechEnd + 1;
+      if (repeatStart >= words.length ||
+          words[repeatStart].start - words[speechEnd].end >
+              const Duration(seconds: 2)) {
+        index = stageEnd;
+        continue;
+      }
+      var repeatEnd = repeatStart;
+      while (repeatEnd + 1 < words.length &&
+          !_endsSentence(words[repeatEnd].text)) {
+        repeatEnd++;
+      }
+      if (repeatEnd - repeatStart != speechEnd - speechStart ||
+          !_endsSentence(words[repeatEnd].text) ||
+          _normalizedPhrase(words.sublist(speechStart, speechEnd + 1)) !=
+              _normalizedPhrase(words.sublist(repeatStart, repeatEnd + 1))) {
+        index = stageEnd;
+        continue;
+      }
+      excluded.addAll(
+        List<int>.generate(
+          repeatEnd - speechStart + 1,
+          (offset) => speechStart + offset,
+        ),
+      );
+      index = repeatEnd;
+    }
+
+    for (var index = 0; index < words.length; index++) {
+      var cursor = index;
+      var foundHeading = false;
+      if (_normalizedWord(words[cursor].text) == 'section' &&
+          cursor + 1 < words.length &&
+          _isHeadingNumber(words[cursor + 1])) {
+        cursor += 2;
+        foundHeading = true;
+      }
+      if (cursor + 1 < words.length &&
+          _normalizedWord(words[cursor].text) == 'chapter' &&
+          _isHeadingNumber(words[cursor + 1])) {
+        cursor += 2;
+        foundHeading = true;
+      }
+      if (foundHeading &&
+          cursor < words.length &&
+          _startsWithUppercaseWord(words[cursor].text)) {
+        excluded.addAll(
+          List<int>.generate(cursor - index, (offset) => index + offset),
+        );
+      }
+    }
+
+    final retained = <TimedWord>[];
+    for (var index = 0; index < words.length; index++) {
+      if (excluded.contains(index)) continue;
+      retained.add(
+        TimedWord(
+          index: retained.length,
+          text: words[index].text,
+          start: words[index].start,
+          end: words[index].end,
+        ),
+      );
+    }
+    return retained;
+  }
+
+  bool _isHeadingNumber(TimedWord word) {
+    final value = _normalizedWord(word.text);
+    return RegExp(r'^[0-9]+$|^[ivxlcdm]+$').hasMatch(value) ||
+        _headingNumberWords.contains(value);
   }
 
   Iterable<TimedWord> _expandCompoundQuoteWord(TimedWord word) {
@@ -169,7 +284,7 @@ class LearningSubtitleSegmenter {
     final left = words.sublist(0, splitIndex + 1);
     final right = words.sublist(splitIndex + 1);
     if (left.length < _minStandaloneWords ||
-        right.length < _minStandaloneWords) {
+        (right.length < _minStandaloneWords && !_isShortCompleteQuote(right))) {
       return [words];
     }
 
@@ -177,10 +292,10 @@ class LearningSubtitleSegmenter {
   }
 
   bool _shouldSplit(List<TimedWord> words) {
-    if (words.length > _idealMaxWords) {
+    if (words.length > _semanticMaxWords) {
       return true;
     }
-    if (_duration(words) > _idealMaxDuration) {
+    if (words.length > 10 && _duration(words) > _semanticMaxDuration) {
       return true;
     }
     if (_isLongUnpunctuatedRun(words)) {
@@ -204,7 +319,9 @@ class LearningSubtitleSegmenter {
     for (var i = 0; i < words.length - 1; i++) {
       final leftCount = i + 1;
       final rightCount = words.length - leftCount;
-      if (leftCount < _minStandaloneWords || rightCount < _minStandaloneWords) {
+      if (leftCount < _minStandaloneWords ||
+          (rightCount < _minStandaloneWords &&
+              !_isShortCompleteQuote(words.sublist(i + 1)))) {
         continue;
       }
 
@@ -221,8 +338,8 @@ class LearningSubtitleSegmenter {
     if (bestScore >= 35) {
       return bestIndex;
     }
-    if (words.length > _idealMaxWords ||
-        _duration(words) > _idealMaxDuration ||
+    if (words.length > _semanticMaxWords ||
+        (words.length > 10 && _duration(words) > _semanticMaxDuration) ||
         _isLongUnpunctuatedRun(words)) {
       return bestIndex;
     }
@@ -243,10 +360,43 @@ class LearningSubtitleSegmenter {
     score += _capitalizationBoundaryScore(previous.text, next.text);
     score += _parallelListBoundaryBonus(words, index);
     score += _connectorSubjectBoundaryBonus(words, index);
+    score += _longPhraseBoundaryBonus(words, index);
     score -= _danglingPenalty(left, right);
     score -= _phraseBreakPenalty(previous.text, next.text);
     score -= _bracketMarkerBreakPenalty(previous.text, next.text);
+    if (_isTightQuoteBoundary(previous, next)) score -= 80;
     return score;
+  }
+
+  int _longPhraseBoundaryBonus(List<TimedWord> words, int index) {
+    if (index + 1 >= words.length ||
+        (words.length <= _idealMaxWords &&
+            _duration(words) <= _idealMaxDuration)) {
+      return 0;
+    }
+    final next = _normalizedWord(words[index + 1].text);
+    if (next == 'to' && index >= 11) return 35;
+    if (next == 'and' &&
+        index + 2 < words.length &&
+        _normalizedWord(words[index + 2].text) == 'how') {
+      return 38;
+    }
+    if (next.endsWith('ed') && index >= 8) return 40;
+    if (next == 'of' && index >= 11) return 22;
+    if (const {
+          'for',
+          'with',
+          'from',
+          'under',
+          'over',
+          'about',
+          'during',
+          'without',
+        }.contains(next) &&
+        index >= 11) {
+      return 12;
+    }
+    return 0;
   }
 
   int _connectorSubjectBoundaryBonus(List<TimedWord> words, int index) {
@@ -520,8 +670,11 @@ class LearningSubtitleSegmenter {
     List<TimedWord> segment, {
     List<TimedWord>? previous,
   }) {
-    if (previous != null && !_canJoin(previous, segment)) {
-      return false;
+    if (previous != null &&
+        _isQuoteReportClause(previous) &&
+        _startsWithQuote(segment.first.text) &&
+        _isTightQuoteBoundary(previous.last, segment.first)) {
+      return true;
     }
     if (previous != null &&
         (_isNumberedHeading(previous) || _isAcronymHeading(previous))) {
@@ -575,9 +728,6 @@ class LearningSubtitleSegmenter {
   }
 
   bool _shouldMergeWithNext(List<TimedWord> segment, List<TimedWord> next) {
-    if (!_canJoin(segment, next)) {
-      return false;
-    }
     if (_isSceneLeadIn(segment)) {
       return true;
     }
@@ -621,13 +771,6 @@ class LearningSubtitleSegmenter {
       return true;
     }
     return _weakDanglingEndings.contains(_normalizedWord(segment.last.text));
-  }
-
-  bool _canJoin(List<TimedWord> left, List<TimedWord> right) {
-    if (left.isEmpty || right.isEmpty) {
-      return false;
-    }
-    return right.first.start - left.last.end <= const Duration(seconds: 1);
   }
 
   bool _isSceneLeadIn(List<TimedWord> segment) {
@@ -688,6 +831,12 @@ class LearningSubtitleSegmenter {
       return false;
     }
     return _quoteReportingVerbs.contains(_normalizedWord(segment.last.text));
+  }
+
+  bool _isShortCompleteQuote(List<TimedWord> segment) {
+    return segment.length >= 2 &&
+        _startsWithQuote(segment.first.text) &&
+        _endsSentence(segment.last.text);
   }
 
   bool _isSpeakerIntroWords(List<TimedWord> words) {
@@ -753,8 +902,8 @@ class LearningSubtitleSegmenter {
   }
 
   bool _fitsDisplayLimits(List<TimedWord> words) {
-    return words.length <= _idealMaxWords &&
-        _duration(words) <= _idealMaxDuration;
+    return words.length <= _semanticMaxWords &&
+        _duration(words) <= _semanticMaxDuration;
   }
 
   bool _closesDirectQuote(List<TimedWord> segment) {
@@ -801,11 +950,19 @@ class LearningSubtitleSegmenter {
   bool _hasQuoteSplitBoundary(List<TimedWord> words) {
     for (var i = 0; i < words.length - 1; i++) {
       if (_endsWithComma(words[i].text) &&
-          _startsWithQuote(words[i + 1].text)) {
+          _startsWithQuote(words[i + 1].text) &&
+          !_isTightQuoteBoundary(words[i], words[i + 1])) {
         return true;
       }
     }
     return false;
+  }
+
+  bool _isTightQuoteBoundary(TimedWord previous, TimedWord next) {
+    return _endsWithComma(previous.text) &&
+        _quoteReportingVerbs.contains(_normalizedWord(previous.text)) &&
+        _startsWithQuote(next.text) &&
+        next.start - previous.end < _directQuotePause;
   }
 
   bool _hasIntroductoryClauseBoundary(List<TimedWord> words) {
@@ -1031,6 +1188,7 @@ class LearningSubtitleSegmenter {
     'sort of',
     'a lot',
     'one of',
+    'lack of',
     'as soon',
     'not only',
     'barack obama',
@@ -1235,6 +1393,29 @@ class LearningSubtitleSegmenter {
     'eighth',
     'ninth',
     'tenth',
+  };
+
+  static const Set<String> _headingNumberWords = {
+    'one',
+    'two',
+    'three',
+    'four',
+    'five',
+    'six',
+    'seven',
+    'eight',
+    'nine',
+    'ten',
+    'eleven',
+    'twelve',
+    'thirteen',
+    'fourteen',
+    'fifteen',
+    'sixteen',
+    'seventeen',
+    'eighteen',
+    'nineteen',
+    'twenty',
   };
 
   static const Set<String> _introductoryClauseStarters = {

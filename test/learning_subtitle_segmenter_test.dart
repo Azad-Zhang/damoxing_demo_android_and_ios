@@ -40,8 +40,8 @@ void main() {
       expect(_texts(segments), [
         "Imagine this. You're standing next to someone,",
         'maybe at work, maybe at a party,',
-        'maybe waiting for a bus, and they say,',
-        '"Nice weather today."',
+        'maybe waiting for a bus,',
+        'and they say, "Nice weather today."',
       ]);
     });
 
@@ -53,7 +53,7 @@ void main() {
       expect(_texts(segments), ['How about you?', "I'm great."]);
     });
 
-    test('splits reporting clause from direct quote', () {
+    test('keeps a tight reporting clause with its direct quote', () {
       final segments = segmenter.segmentWords(
         _words([
           'And',
@@ -72,8 +72,7 @@ void main() {
       );
 
       expect(_texts(segments), [
-        'And the woman next to me said,',
-        '"This line is so long today."',
+        'And the woman next to me said, "This line is so long today."',
       ]);
     });
 
@@ -188,7 +187,7 @@ void main() {
       );
     });
 
-    test('weak merges cannot recreate a screen cue over 20 words', () {
+    test('weak merges stay within the latest 26 word semantic limit', () {
       final segments = segmenter.segmentWords(
         _words(
           ('to listen to a song that would make me feel sad versus a song that '
@@ -198,7 +197,7 @@ void main() {
         ),
       );
 
-      expect(segments.every((segment) => segment.length <= 20), isTrue);
+      expect(segments.every((segment) => segment.length <= 26), isTrue);
     });
 
     test('does not cut fixed phrase small talk apart', () {
@@ -221,11 +220,11 @@ void main() {
       );
 
       expect(_texts(segments), [
-        '(upbeat music) Emily, why does small talk feel harder than a real conversation?',
+        'Emily, why does small talk feel harder than a real conversation?',
       ]);
     });
 
-    test('does not merge an orphan tail past the 20 word screen limit', () {
+    test('keeps a complete sentence inside the 26 word semantic limit', () {
       final segments = segmenter.segmentWords(
         _words([
           'This',
@@ -252,12 +251,11 @@ void main() {
         ]),
       );
 
-      expect(segments.length, greaterThan(1));
-      expect(segments.every((segment) => segment.length <= 20), isTrue);
-      expect(segments.map((segment) => segment.length), [20, 1]);
+      expect(segments, hasLength(1));
+      expect(segments.single.length, 21);
     });
 
-    test('keeps a short final utterance separate after a real pause', () {
+    test('merges a short weak tail with the preceding complete answer', () {
       final words = _words(['That', 'is', 'the', 'complete', 'answer.']);
       final tail = TimedWord(
         index: words.length,
@@ -267,8 +265,7 @@ void main() {
       );
 
       expect(_texts(segmenter.segmentWords([...words, tail])), [
-        'That is the complete answer.',
-        'Okay.',
+        'That is the complete answer. Okay.',
       ]);
     });
   });

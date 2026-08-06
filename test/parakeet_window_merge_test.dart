@@ -8,28 +8,27 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Parakeet decode windows', () {
-    test('keeps Android QNN mixed quantization separate from iOS', () {
+    test('uses Parakeet Hybrid on Android and Moonshine only on iOS', () {
       expect(resolveParakeetModelForTesting(true), (
-        name: 'NVIDIA-Parakeet-TDT-0.6B-v2-QNN-Mixed-W4-W8-A16',
-        quantization: 'Mixed FFN-W4 / W8, A16',
-        sha256:
-            'd9313cd9fa36c6f8992eb6e34028cb39346c373ef56b394688a752018f66e031',
-        assetPath:
-            'qnn_models/parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin',
+        name: 'NVIDIA Parakeet TDT 0.6B v2 MediaTek Hybrid INT8',
+        quantization: 'Calibrated INT8 FC + Neuron NPU + Mali Vulkan',
+        sha256: 'device-managed-mediatek-hybrid-deployment',
+        assetPath: 'files/mediatek_hybrid/parakeet-tdt-0.6b-v2',
       ));
-      expect(resolveParakeetModelForTesting(false).quantization, 'Int4');
+      expect(resolveParakeetModelForTesting(false).name, contains('Moonshine'));
     });
 
-    test('requires QNN HTP without Android fallback', () {
-      expect(resolveParakeetRuntimeForTesting(true, 1), (
-        useGpu: false,
-        gpuBackend: null,
-        computeProvider: 'Qualcomm QNN / HTP NPU (required)',
+    test('uses strict MediaTek NPU and Vulkan hybrid path', () {
+      expect(resolveParakeetRuntimeForTesting(true, 8), (
+        useGpu: true,
+        gpuBackend: 'Mali Vulkan',
+        computeProvider:
+            'MediaTek Neuron NPU + Mali Vulkan + CPU direct embedding (fallback forbidden)',
       ));
       expect(resolveParakeetRuntimeForTesting(false, 1), (
         useGpu: false,
         gpuBackend: null,
-        computeProvider: 'CPU (1 thread)',
+        computeProvider: 'ARM64 CPU (1 thread)',
       ));
     });
 
@@ -127,14 +126,14 @@ void main() {
         },
         {
           'primaryStart': 20.0,
-          'primaryEnd': 40.0,
+          'primaryEnd': 38.0,
           'windowStart': 18.0,
-          'windowEnd': 40.0,
+          'windowEnd': 38.0,
         },
         {
-          'primaryStart': 40.0,
+          'primaryStart': 38.0,
           'primaryEnd': 45.0,
-          'windowStart': 38.0,
+          'windowStart': 36.0,
           'windowEnd': 45.0,
         },
       ]);
@@ -196,7 +195,7 @@ void main() {
           audioDuration: const Duration(seconds: 70),
         );
 
-        expect(_texts(segments), ["I understood that.", "Let's continue."]);
+        expect(_texts(segments), ["I understood that. Let's continue."]);
       },
     );
 
@@ -251,8 +250,7 @@ void main() {
         audioDuration: const Duration(seconds: 70),
       );
 
-      expect(segments.length, greaterThan(1));
-      expect(segments.every((segment) => segment.length <= 20), isTrue);
+      expect(segments.every((segment) => segment.length <= 26), isTrue);
       expect(_texts(segments).join(' '), contains('continues with'));
       expect(_texts(segments).join(' ').split('continues').length - 1, 1);
     });

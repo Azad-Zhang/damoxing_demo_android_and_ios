@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'learning_subtitle_segmenter.dart';
+import 'fluency_boundary_merger.dart';
 import 'subtitle_tools.dart';
 
 const _asrLogPrefix = '[ParakeetASR]';
@@ -24,19 +25,17 @@ typedef ExtractionProgress = void Function(ParakeetExtractionProgress progress);
 resolveParakeetModelForTesting(bool isAndroid) {
   if (isAndroid) {
     return (
-      name: 'NVIDIA-Parakeet-TDT-0.6B-v2-QNN-Mixed-W4-W8-A16',
-      quantization: 'Mixed FFN-W4 / W8, A16',
-      sha256:
-          'd9313cd9fa36c6f8992eb6e34028cb39346c373ef56b394688a752018f66e031',
-      assetPath:
-          'qnn_models/parakeet_mixed_ffn_w4_decoder_explicit_w8a16.bin.SM8550.bin',
+      name: 'NVIDIA Parakeet TDT 0.6B v2 MediaTek Hybrid INT8',
+      quantization: 'Calibrated INT8 FC + Neuron NPU + Mali Vulkan',
+      sha256: 'device-managed-mediatek-hybrid-deployment',
+      assetPath: 'files/mediatek_hybrid/parakeet-tdt-0.6b-v2',
     );
   }
   return (
-    name: 'NVIDIA-Parakeet-TDT-0.6B-v2-Q4_K',
-    quantization: 'Int4',
-    sha256: '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518',
-    assetPath: 'assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf',
+    name: 'Moonshine Tiny 27M Q4_K',
+    quantization: 'Int4 Q4_K',
+    sha256: '333bb4a7df0c51da04fa2694fdc944936e75e79e57745c7ac3fd11f3176a8368',
+    assetPath: 'assets/moonshine_tiny_q4/moonshine-tiny-q4_k.gguf',
   );
 }
 
@@ -45,16 +44,17 @@ resolveParakeetModelForTesting(bool isAndroid) {
 resolveParakeetRuntimeForTesting(bool isAndroid, int decodeThreads) {
   if (isAndroid) {
     return (
-      useGpu: false,
-      gpuBackend: null,
-      computeProvider: 'Qualcomm QNN / HTP NPU (required)',
+      useGpu: true,
+      gpuBackend: 'Mali Vulkan',
+      computeProvider:
+          'MediaTek Neuron NPU + Mali Vulkan + CPU direct embedding (fallback forbidden)',
     );
   }
   return (
     useGpu: false,
     gpuBackend: null,
     computeProvider:
-        'CPU ($decodeThreads thread${decodeThreads == 1 ? '' : 's'})',
+        'ARM64 CPU ($decodeThreads thread${decodeThreads == 1 ? '' : 's'})',
   );
 }
 
@@ -352,6 +352,7 @@ class _DecodedWindowResult {
     required this.text,
     required this.tokens,
     required this.timestamps,
+    this.inputAudioSeconds,
   });
 
   final int segmentIndex;
@@ -363,6 +364,7 @@ class _DecodedWindowResult {
   final String text;
   final List<String> tokens;
   final List<double> timestamps;
+  final double? inputAudioSeconds;
 
   int get rawSegmentCount => text.trim().isEmpty ? 0 : 1;
 
@@ -372,6 +374,8 @@ class _DecodedWindowResult {
       'windowStart': windowStartSeconds,
       'windowEnd': windowEndSeconds,
       'primaryStart': primaryStartSeconds,
+      'inputAudioSeconds':
+          inputAudioSeconds ?? windowEndSeconds - windowStartSeconds,
       'elapsedMs': elapsedMs,
       'completedAtMs': completedAtMs,
       'rawSegmentCount': rawSegmentCount,
@@ -417,50 +421,6 @@ class _MergedDecodeResult {
   final List<TimedWord> words;
   final List<List<TimedWord>> screenSegments;
   final List<Map<String, Object?>> boundaryMerges;
-}
-
-class _WindowSubtitle {
-  const _WindowSubtitle({
-    required this.start,
-    required this.end,
-    required this.text,
-    required this.words,
-  });
-
-  final double start;
-  final double end;
-  final String text;
-  final List<TimedWord> words;
-
-  _WindowSubtitle copyWith({
-    double? start,
-    double? end,
-    String? text,
-    List<TimedWord>? words,
-  }) {
-    return _WindowSubtitle(
-      start: start ?? this.start,
-      end: end ?? this.end,
-      text: text ?? this.text,
-      words: words ?? this.words,
-    );
-  }
-
-  Map<String, Object?> toJson() {
-    return {
-      'start': start,
-      'end': end,
-      'text': text,
-      'words': _wordsJson(words),
-    };
-  }
-}
-
-class _BoundaryWordSplit {
-  const _BoundaryWordSplit({required this.merged, required this.remaining});
-
-  final List<TimedWord> merged;
-  final List<TimedWord> remaining;
 }
 
 @visibleForTesting
@@ -550,16 +510,17 @@ List<_DecodeWindowPlan> _planDecodeWindows({
   required int bufferSamples,
 }) {
   final windows = <_DecodeWindowPlan>[];
-  var primaryStartSamples = 0;
-  while (primaryStartSamples < totalSamples) {
-    final primaryEndSamples = math.min(
+  final stepSamples = math.max(1, chunkSamples - bufferSamples);
+  var windowStartSamples = 0;
+  while (windowStartSamples < totalSamples) {
+    final windowEndSamples = math.min(
       totalSamples,
-      primaryStartSamples + chunkSamples,
+      windowStartSamples + chunkSamples,
     );
-    final windowStartSamples = primaryStartSamples == 0
+    final primaryStartSamples = windowStartSamples == 0
         ? 0
-        : math.max(0, primaryStartSamples - bufferSamples);
-    final windowEndSamples = primaryEndSamples;
+        : math.min(windowEndSamples, windowStartSamples + bufferSamples);
+    final primaryEndSamples = windowEndSamples;
     if (windowEndSamples <= windowStartSamples) {
       break;
     }
@@ -571,7 +532,10 @@ List<_DecodeWindowPlan> _planDecodeWindows({
         windowEndSamples: windowEndSamples,
       ),
     );
-    primaryStartSamples = primaryEndSamples;
+    if (windowEndSamples >= totalSamples) {
+      break;
+    }
+    windowStartSamples += stepSamples;
   }
   return windows;
 }
@@ -582,14 +546,16 @@ _DecodedWindowResult _decodedWindowFromJson(Map<Object?, Object?> json) {
     windowStartSeconds: (json['windowStart'] as num).toDouble(),
     windowEndSeconds: (json['windowEnd'] as num).toDouble(),
     primaryStartSeconds: (json['primaryStart'] as num).toDouble(),
-    elapsedMs: json['elapsedMs'] as int,
-    completedAtMs: json['completedAtMs'] as int? ?? json['elapsedMs'] as int,
+    elapsedMs: (json['elapsedMs'] as num).round(),
+    completedAtMs: (json['completedAtMs'] as num? ?? json['elapsedMs'] as num)
+        .round(),
     text: json['text'] as String? ?? '',
     tokens: ((json['tokens'] as List<Object?>?) ?? const <Object?>[])
         .cast<String>(),
     timestamps: ((json['timestamps'] as List<Object?>?) ?? const <Object?>[])
         .map((value) => (value as num).toDouble())
         .toList(),
+    inputAudioSeconds: (json['inputAudioSeconds'] as num?)?.toDouble(),
   );
 }
 
@@ -630,7 +596,7 @@ _MergedDecodeResult _mergeDecodedWindows(
   List<_DecodedWindowResult> windows, {
   required Duration audioDuration,
 }) {
-  final accumulatedSubtitles = <_WindowSubtitle>[];
+  final accumulatedSubtitles = <FluencyWindowSubtitle>[];
   final boundaryMerges = <Map<String, Object?>>[];
   final segmenter = LearningSubtitleSegmenter();
 
@@ -647,7 +613,7 @@ _MergedDecodeResult _mergeDecodedWindows(
     final nextSubtitles = segmenter
         .segmentWords(rawWords)
         .where((segment) => segment.isNotEmpty)
-        .map(_windowSubtitleFromWords)
+        .map(_fluencyWindowSubtitleFromWords)
         .toList();
     if (nextSubtitles.isEmpty) {
       continue;
@@ -655,60 +621,48 @@ _MergedDecodeResult _mergeDecodedWindows(
 
     if (accumulatedSubtitles.isNotEmpty) {
       final boundary = window.primaryStartSeconds;
-      final overlapLog = _replaceAccumulatedOverlap(
-        accumulatedSubtitles,
-        nextSubtitles,
-        boundarySeconds: boundary,
+      final baselineTexts = [
+        for (final subtitle in accumulatedSubtitles) subtitle.text,
+        for (final subtitle in nextSubtitles) subtitle.text,
+      ];
+      final projectedTimestampMerge =
+          FluencyBoundaryMerger.mergeProjectedTimestampOverlap(
+            accumulatedSubtitles,
+            nextSubtitles,
+          );
+      final merged = FluencyBoundaryMerger.mergeSegmentBoundary(
+        accumulated: accumulatedSubtitles,
+        nextSegment: nextSubtitles,
+        boundary: Duration(
+          microseconds: (boundary * Duration.microsecondsPerSecond).round(),
+        ),
+        overlap: ParakeetAsrService.offlineChunkBuffer,
       );
-      if (overlapLog != null) {
+      accumulatedSubtitles
+        ..clear()
+        ..addAll(merged);
+      final mergedTexts = [
+        for (final subtitle in accumulatedSubtitles) subtitle.text,
+      ];
+      if (!listEquals(baselineTexts, mergedTexts)) {
         boundaryMerges.add({
           'segmentIndex': window.segmentIndex,
           'boundary': boundary,
-          ...overlapLog,
+          'action': projectedTimestampMerge
+              ? 'fluency_projected_timestamp_overlap'
+              : 'fluency_latest_boundary_merge',
+          'before': baselineTexts,
+          'after': mergedTexts,
         });
       }
-
-      if (nextSubtitles.isNotEmpty) {
-        final previous = accumulatedSubtitles.last;
-        final next = nextSubtitles.first;
-        final trimmedPrevious =
-            _removeDuplicateTailSentence(previous: previous, next: next) ??
-            _removeEllipsisTailBeforeOverlap(previous: previous, next: next);
-        if (trimmedPrevious != null) {
-          accumulatedSubtitles[accumulatedSubtitles.length - 1] =
-              trimmedPrevious;
-          boundaryMerges.add({
-            'segmentIndex': window.segmentIndex,
-            'boundary': boundary,
-            'action': _endsWithEllipsis(previous.text)
-                ? 'drop_ellipsis_tail'
-                : 'drop_false_period_tail',
-            'previousSubtitle': previous.toJson(),
-            'trimmedSubtitle': trimmedPrevious.toJson(),
-            'nextSubtitle': next.toJson(),
-          });
-        }
-      }
-
-      final mergeLog = _mergeBoundarySubtitles(
-        accumulatedSubtitles,
-        nextSubtitles,
-        boundarySeconds: boundary,
-      );
-      if (mergeLog != null) {
-        boundaryMerges.add({
-          'segmentIndex': window.segmentIndex,
-          'boundary': boundary,
-          ...mergeLog,
-        });
-      }
+    } else {
+      accumulatedSubtitles.addAll(nextSubtitles);
     }
-
-    accumulatedSubtitles.addAll(nextSubtitles);
   }
 
   final mergedWords = [
-    for (final subtitle in accumulatedSubtitles) ...subtitle.words,
+    for (final subtitle in accumulatedSubtitles)
+      for (final word in subtitle.words) _timedWordFromFluency(word),
   ];
   final repairedWords = _repairWordTimeline(mergedWords, audioDuration);
   // Window-local segment lengths become stale after overlap replacement and
@@ -737,482 +691,35 @@ _MergedDecodeResult _mergeDecodedWindows(
   );
 }
 
-_WindowSubtitle? _removeDuplicateTailSentence({
-  required _WindowSubtitle previous,
-  required _WindowSubtitle next,
-}) {
-  final previousSentences = _splitSentences(previous.text);
-  if (previousSentences.length < 2) return null;
-
-  final tailTokens = _boundaryTokens(previousSentences.last);
-  final nextTokens = _boundaryTokens(next.text);
-  if (tailTokens.isEmpty ||
-      tailTokens.length > 3 ||
-      nextTokens.length <= tailTokens.length ||
-      !_stringListsEqual(
-        tailTokens,
-        nextTokens.take(tailTokens.length).toList(),
-      )) {
-    return null;
-  }
-
-  final keptWords = _dropTrailingTokens(previous.words, tailTokens.length);
-  if (keptWords.isEmpty) return null;
-  return previous.copyWith(
-    end: _secondsValue(keptWords.last.end),
-    text: previousSentences.take(previousSentences.length - 1).join(' '),
-    words: keptWords,
-  );
-}
-
-_WindowSubtitle? _removeEllipsisTailBeforeOverlap({
-  required _WindowSubtitle previous,
-  required _WindowSubtitle next,
-}) {
-  if (!_endsWithEllipsis(previous.text)) return null;
-  final previousTokens = _boundaryTokens(previous.text);
-  final nextTokens = _boundaryTokens(next.text);
-
-  for (
-    var dropped = 1;
-    dropped <= 2 && dropped < previousTokens.length;
-    dropped++
-  ) {
-    final keptTokens = previousTokens
-        .take(previousTokens.length - dropped)
-        .toList();
-    final maxOverlap = math.min(keptTokens.length, nextTokens.length);
-    for (var count = maxOverlap; count >= 2; count--) {
-      if (!_stringListsEqual(
-        keptTokens.sublist(keptTokens.length - count),
-        nextTokens.sublist(0, count),
-      )) {
-        continue;
-      }
-      final keptWords = _dropTrailingTokens(previous.words, dropped);
-      if (keptWords.isEmpty) return null;
-      return previous.copyWith(
-        end: _secondsValue(keptWords.last.end),
-        text: _wordsText(keptWords),
-        words: keptWords,
-      );
-    }
-  }
-  return null;
-}
-
-List<TimedWord> _dropTrailingTokens(List<TimedWord> words, int tokenCount) {
-  final kept = List<TimedWord>.of(words);
-  var removed = 0;
-  while (kept.isNotEmpty && removed < tokenCount) {
-    removed += _boundaryTokens(kept.removeLast().text).length;
-  }
-  return _renumberWords(kept);
-}
-
-_WindowSubtitle _windowSubtitleFromWords(List<TimedWord> words) {
-  return _WindowSubtitle(
+FluencyWindowSubtitle _fluencyWindowSubtitleFromWords(List<TimedWord> words) {
+  return FluencyWindowSubtitle(
     start: _secondsValue(words.first.start),
     end: _secondsValue(words.last.end),
     text: _wordsText(words),
-    words: _renumberWords(words),
+    words: [for (final word in words) _fluencyWordFromTimedWord(word)],
   );
 }
 
-const int _maxMergedSentenceWordCount = 20;
-const Duration _boundaryMergeTolerance = Duration(seconds: 3);
-const int _fuzzyOverlapMaxWords = 5;
-const int _fuzzyOverlapMinChars = 5;
-const double _fuzzyOverlapThreshold = 0.8;
-const Set<String> _abbreviationExceptions = {
-  'u.s.a.',
-  'u.s.a',
-  'u.s.',
-  'dr.',
-  'mr.',
-  'ms.',
-  'mrs.',
-  'etc.',
-  'inc.',
-  'corp.',
-  'vs.',
-};
-
-Map<String, Object?>? _replaceAccumulatedOverlap(
-  List<_WindowSubtitle> accumulated,
-  List<_WindowSubtitle> nextSegment, {
-  required double boundarySeconds,
-}) {
-  if (accumulated.isEmpty || nextSegment.isEmpty) {
-    return null;
-  }
-
-  final nextFirst = nextSegment.first;
-  final nextStartsBeforeBoundary = nextFirst.start <= boundarySeconds;
-  final nextOverlapsAccumulatedTail = accumulated.last.end > nextFirst.start;
-  final nextSegmentCrossesBoundary = nextSegment.any(
-    (subtitle) => subtitle.end > boundarySeconds,
-  );
-  if ((!nextStartsBeforeBoundary && !nextOverlapsAccumulatedTail) ||
-      !nextSegmentCrossesBoundary) {
-    return null;
-  }
-
-  final previous = accumulated.last;
-  final overlap = _findBoundaryWordOverlap(previous.words, nextFirst.words);
-  if (overlap > 0) {
-    accumulated[accumulated.length - 1] = previous.copyWith(
-      end: previous.end > nextFirst.end ? previous.end : nextFirst.end,
-      text:
-          _mergeOverlappingSubtitleText(previous.text, nextFirst.text) ??
-          _normalizeSubtitleText('${previous.text} ${nextFirst.text}'),
-      words: _renumberWords([
-        ...previous.words,
-        ...nextFirst.words.skip(overlap),
-      ]),
-    );
-    nextSegment.removeAt(0);
-    return {
-      'action': 'overlap_dedup',
-      'strategy': 'word_tail_head_overlap',
-      'droppedByText': overlap,
-      'previousTail': _wordsText(previous.words.takeLast(12).toList()),
-      'nextRawHead': _wordsText(nextFirst.words.take(12).toList()),
-    };
-  }
-
-  var droppedCovered = 0;
-  while (nextSegment.isNotEmpty &&
-      nextSegment.first.end <= accumulated.last.end) {
-    nextSegment.removeAt(0);
-    droppedCovered++;
-  }
-  if (droppedCovered > 0) {
-    return {
-      'action': 'overlap_dedup',
-      'strategy': 'drop_next_covered_by_accumulated',
-      'droppedCoveredSubtitles': droppedCovered,
-      'previousTail': previous.text,
-    };
-  }
-
-  return null;
-}
-
-Map<String, Object?>? _mergeBoundarySubtitles(
-  List<_WindowSubtitle> accumulated,
-  List<_WindowSubtitle> nextSegment, {
-  required double boundarySeconds,
-}) {
-  if (accumulated.isEmpty || nextSegment.isEmpty) {
-    return null;
-  }
-
-  final previous = accumulated.last;
-  final next = nextSegment.first;
-  if (!_isBoundaryMergeCandidate(previous, next, boundarySeconds)) {
-    return null;
-  }
-  if (_endsWithSentenceTerminator(previous.text)) {
-    return null;
-  }
-
-  final combinedText = _combineBoundaryText(previous.text, next.text);
-  final combinedSentences = _splitSentences(combinedText);
-  if (combinedSentences.isEmpty) {
-    return null;
-  }
-
-  final mergedSentence = combinedSentences.first;
-  if (_wordCount(mergedSentence) > _maxMergedSentenceWordCount) {
-    return null;
-  }
-
-  final wordSplit = _splitBoundarySubtitleWords(
-    previous: previous,
-    next: next,
-    mergedSentence: mergedSentence,
-  );
-  final estimatedEnd = _estimateConsumedBoundaryEnd(
-    previous: previous,
-    next: next,
-    mergedSentence: mergedSentence,
-  );
-  final mergedEnd = wordSplit.merged.isNotEmpty
-      ? _secondsValue(wordSplit.merged.last.end)
-      : estimatedEnd;
-  final remainingStart = wordSplit.remaining.isNotEmpty
-      ? _secondsValue(wordSplit.remaining.first.start)
-      : estimatedEnd;
-  final previousJson = previous.toJson();
-  final nextJson = next.toJson();
-
-  accumulated[accumulated.length - 1] = previous.copyWith(
-    end: mergedEnd > previous.end ? mergedEnd : previous.end,
-    text: mergedSentence,
-    words: wordSplit.merged,
-  );
-
-  final remainingSentences = combinedSentences.skip(1).toList();
-  if (remainingSentences.isEmpty) {
-    nextSegment.removeAt(0);
-  } else {
-    nextSegment[0] = next.copyWith(
-      start: remainingStart,
-      text: remainingSentences.join(' '),
-      words: wordSplit.remaining,
-    );
-  }
-
-  return {
-    'action': 'boundary_sentence_merge',
-    'previousSubtitle': previousJson,
-    'nextSubtitle': nextJson,
-    'mergedSubtitle': accumulated.last.toJson(),
-    if (remainingSentences.isNotEmpty)
-      'remainingNextSubtitle': nextSegment.first.toJson(),
-  };
-}
-
-bool _isBoundaryMergeCandidate(
-  _WindowSubtitle previous,
-  _WindowSubtitle next,
-  double boundarySeconds,
-) {
-  final toleranceSeconds =
-      _boundaryMergeTolerance.inMilliseconds / Duration.millisecondsPerSecond;
-  final previousNearBoundary =
-      (previous.end - boundarySeconds).abs() <= toleranceSeconds;
-  final nextNearBoundary =
-      (next.start - boundarySeconds).abs() <= toleranceSeconds;
-  final boundaryGap = (next.start - previous.end).abs();
-  return previousNearBoundary &&
-      nextNearBoundary &&
-      boundaryGap <= toleranceSeconds;
-}
-
-_BoundaryWordSplit _splitBoundarySubtitleWords({
-  required _WindowSubtitle previous,
-  required _WindowSubtitle next,
-  required String mergedSentence,
-}) {
-  if (previous.words.isEmpty || next.words.isEmpty) {
-    return const _BoundaryWordSplit(merged: [], remaining: []);
-  }
-
-  final overlap = _findBoundaryWordOverlap(previous.words, next.words);
-  final nextWordsForMerged = next.words.skip(overlap).toList();
-  final nextTokenCountForMerged = next.words.length - overlap;
-  final consumedFromNext =
-      (_wordCount(mergedSentence) - _wordCount(previous.text))
-          .clamp(0, nextTokenCountForMerged)
-          .toInt();
-  final consumedOriginalNext = consumedFromNext + overlap;
-
-  return _BoundaryWordSplit(
-    merged: _renumberWords([
-      ...previous.words,
-      ...nextWordsForMerged.take(consumedFromNext),
-    ]),
-    remaining: _renumberWords(next.words.skip(consumedOriginalNext).toList()),
+FluencySubtitleWord _fluencyWordFromTimedWord(TimedWord word) {
+  return FluencySubtitleWord(
+    word: word.text,
+    start: _secondsValue(word.start),
+    end: _secondsValue(word.end),
+    wordIndex: word.index,
   );
 }
 
-double _estimateConsumedBoundaryEnd({
-  required _WindowSubtitle previous,
-  required _WindowSubtitle next,
-  required String mergedSentence,
-}) {
-  final nextWordCount = _wordCount(next.text);
-  if (nextWordCount == 0 || next.end <= next.start) {
-    return next.end;
-  }
-  final consumedRaw = _wordCount(mergedSentence) - _wordCount(previous.text);
-  final consumedNextWords = consumedRaw < 0
-      ? 0
-      : consumedRaw > nextWordCount
-      ? nextWordCount
-      : consumedRaw;
-  final fraction = consumedNextWords / nextWordCount;
-  return next.start + (next.end - next.start) * fraction;
-}
-
-String _combineBoundaryText(String previousText, String nextText) {
-  final merged = _mergeOverlappingSubtitleText(previousText, nextText);
-  if (merged != null) {
-    return merged;
-  }
-  return _normalizeSubtitleText('$previousText $nextText');
-}
-
-String? _mergeOverlappingSubtitleText(String previousText, String nextText) {
-  final previousTokens = _boundaryTokens(previousText);
-  final nextTokens = _boundaryTokens(nextText);
-  if (previousTokens.isEmpty || nextTokens.isEmpty) {
-    return null;
-  }
-  final maxOverlap = math.min(previousTokens.length, nextTokens.length);
-  for (var count = maxOverlap; count >= 1; count--) {
-    if (_stringListsEqual(
-      previousTokens.sublist(previousTokens.length - count),
-      nextTokens.sublist(0, count),
-    )) {
-      return _normalizeSubtitleText(
-        [
-          previousText,
-          _dropLeadingWords(nextText, count),
-        ].where((part) => part.trim().isNotEmpty).join(' '),
-      );
-    }
-  }
-
-  for (
-    var count = math.min(maxOverlap, _fuzzyOverlapMaxWords);
-    count >= 1;
-    count--
-  ) {
-    final left = previousTokens.sublist(previousTokens.length - count).join();
-    final right = nextTokens.sublist(0, count).join();
-    if (left.length >= _fuzzyOverlapMinChars &&
-        right.length >= _fuzzyOverlapMinChars &&
-        _levenshteinSimilarity(left, right) >= _fuzzyOverlapThreshold) {
-      return _normalizeSubtitleText(
-        [
-          previousText,
-          _dropLeadingWords(nextText, count),
-        ].where((part) => part.trim().isNotEmpty).join(' '),
-      );
-    }
-  }
-
-  return null;
-}
-
-List<String> _boundaryTokens(String text) {
-  return text
-      .split(RegExp(r'\s+'))
-      .map(_canonicalBoundaryToken)
-      .where((token) => token.isNotEmpty)
-      .toList();
-}
-
-String _dropLeadingWords(String text, int count) {
-  final parts = text.trim().split(RegExp(r'\s+'));
-  if (count >= parts.length) {
-    return '';
-  }
-  return parts.skip(count).join(' ');
-}
-
-List<String> _splitSentences(String text) {
-  final normalized = _normalizeSubtitleText(text);
-  if (normalized.isEmpty) {
-    return const [];
-  }
-
-  final sentences = <String>[];
-  var start = 0;
-  for (var i = 0; i < normalized.length; i++) {
-    final char = normalized[i];
-    if (char != '.' && char != '!' && char != '?') {
-      continue;
-    }
-    var end = i + 1;
-    while (end < normalized.length &&
-        RegExp(r'''["'”’]''').hasMatch(normalized[end])) {
-      end++;
-    }
-    final sentence = normalized.substring(start, end).trim();
-    if (sentence.isNotEmpty) {
-      sentences.add(sentence);
-    }
-    start = end;
-    while (start < normalized.length && normalized[start].trim().isEmpty) {
-      start++;
-    }
-  }
-
-  final tail = normalized.substring(start).trim();
-  if (tail.isNotEmpty) {
-    sentences.add(tail);
-  }
-  return sentences;
-}
-
-String _normalizeSubtitleText(String text) {
-  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
-}
-
-int _wordCount(String text) {
-  return _boundaryTokens(text).length;
-}
-
-List<TimedWord> _renumberWords(List<TimedWord> words) {
-  final deduped = <TimedWord>[];
-  for (final word in words) {
-    final text = word.text.trim();
-    final isPunctuation = RegExp(r'^[,.;:!?，。！？、；：)]$').hasMatch(text);
-    if (isPunctuation &&
-        deduped.isNotEmpty &&
-        deduped.last.text.trimRight().endsWith(text)) {
-      continue;
-    }
-    deduped.add(word);
-  }
-  return [
-    for (var i = 0; i < deduped.length; i++)
-      TimedWord(
-        index: i,
-        text: deduped[i].text,
-        start: deduped[i].start,
-        end: deduped[i].end,
-      ),
-  ];
-}
-
-int _findBoundaryWordOverlap(List<TimedWord> previous, List<TimedWord> next) {
-  if (previous.isEmpty || next.isEmpty) {
-    return 0;
-  }
-  final previousTokens = previous
-      .skip(math.max(0, previous.length - 12))
-      .map((word) => _canonicalBoundaryToken(word.text))
-      .where((word) => word.isNotEmpty)
-      .toList();
-  final nextTokens = next
-      .take(12)
-      .map((word) => _canonicalBoundaryToken(word.text))
-      .where((word) => word.isNotEmpty)
-      .toList();
-  final maxOverlap = math.min(previousTokens.length, nextTokens.length);
-
-  for (var count = maxOverlap; count >= 2; count--) {
-    final previousTail = previousTokens.sublist(previousTokens.length - count);
-    final nextHead = nextTokens.sublist(0, count);
-    if (_stringListsEqual(previousTail, nextHead)) {
-      return count;
-    }
-  }
-
-  for (
-    var count = math.min(maxOverlap, _fuzzyOverlapMaxWords);
-    count >= 1;
-    count--
-  ) {
-    final previousTail = previousTokens.sublist(previousTokens.length - count);
-    final nextHead = nextTokens.sublist(0, count);
-    final left = previousTail.join();
-    final right = nextHead.join();
-    if (left.length >= _fuzzyOverlapMinChars &&
-        right.length >= _fuzzyOverlapMinChars) {
-      final similarity = _levenshteinSimilarity(left, right);
-      if (similarity >= _fuzzyOverlapThreshold) {
-        return count;
-      }
-    }
-  }
-
-  return 0;
+TimedWord _timedWordFromFluency(FluencySubtitleWord word) {
+  return TimedWord(
+    index: word.wordIndex,
+    text: word.word,
+    start: Duration(
+      microseconds: (word.start * Duration.microsecondsPerSecond).round(),
+    ),
+    end: Duration(
+      microseconds: (word.end * Duration.microsecondsPerSecond).round(),
+    ),
+  );
 }
 
 List<TimedWord> _repairWordTimeline(
@@ -1260,29 +767,6 @@ List<TimedWord> _repairWordTimeline(
   return repaired;
 }
 
-bool _endsWithSentenceTerminator(String text) {
-  if (_hasAbbreviationExceptionTail(text)) {
-    return false;
-  }
-  return RegExp(r'''[.!?。！？]\s*["”’']?$''').hasMatch(text.trim());
-}
-
-bool _endsWithEllipsis(String text) =>
-    RegExp(r'''(?:\.\.\.|…)["”’']?$''').hasMatch(text.trim());
-
-bool _hasAbbreviationExceptionTail(String text) {
-  final normalized = text
-      .toLowerCase()
-      .trimRight()
-      .replaceFirst(RegExp(r'''["'”’]+$'''), '')
-      .trimRight();
-  final matches = RegExp(r'[a-z](?:[a-z]|\.)*\.?').allMatches(normalized);
-  if (matches.isEmpty) {
-    return false;
-  }
-  return _abbreviationExceptions.contains(matches.last.group(0));
-}
-
 String _wordsText(List<TimedWord> words) {
   final buffer = StringBuffer();
   for (final word in words) {
@@ -1303,82 +787,6 @@ String _wordsText(List<TimedWord> words) {
     }
   }
   return buffer.toString();
-}
-
-String _canonicalBoundaryToken(String text) {
-  final normalized = text.toLowerCase().replaceAll(
-    RegExp(r'^[^a-z0-9]+|[^a-z0-9]+$'),
-    '',
-  );
-  return const {
-        'one': '1',
-        'two': '2',
-        'three': '3',
-        'four': '4',
-        'five': '5',
-        'six': '6',
-        'seven': '7',
-        'eight': '8',
-        'nine': '9',
-        'ten': '10',
-      }[normalized] ??
-      normalized;
-}
-
-bool _stringListsEqual(List<String> left, List<String> right) {
-  if (left.length != right.length) {
-    return false;
-  }
-  for (var i = 0; i < left.length; i++) {
-    if (left[i] != right[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-double _levenshteinSimilarity(String left, String right) {
-  final longest = math.max(left.length, right.length);
-  if (longest == 0) {
-    return 1;
-  }
-  return 1 - _levenshteinDistance(left, right) / longest;
-}
-
-int _levenshteinDistance(String left, String right) {
-  if (left == right) {
-    return 0;
-  }
-  if (left.isEmpty) {
-    return right.length;
-  }
-  if (right.isEmpty) {
-    return left.length;
-  }
-
-  var previous = List<int>.generate(right.length + 1, (index) => index);
-  for (var i = 0; i < left.length; i++) {
-    final current = List<int>.filled(right.length + 1, 0);
-    current[0] = i + 1;
-    for (var j = 0; j < right.length; j++) {
-      final substitutionCost = left.codeUnitAt(i) == right.codeUnitAt(j)
-          ? 0
-          : 1;
-      final deletion = previous[j + 1] + 1;
-      final insertion = current[j] + 1;
-      final substitution = previous[j] + substitutionCost;
-      current[j + 1] = math.min(math.min(deletion, insertion), substitution);
-    }
-    previous = current;
-  }
-  return previous.last;
-}
-
-extension _TakeLastTimedWord on Iterable<TimedWord> {
-  Iterable<TimedWord> takeLast(int count) {
-    final values = toList();
-    return values.skip(math.max(0, values.length - count));
-  }
 }
 
 class _Pcm16WaveInfo {
@@ -1627,7 +1035,7 @@ class ParakeetAsrService {
 
   static final _model = resolveParakeetModelForTesting(Platform.isAndroid);
   static const int sampleRate = 16000;
-  static const int _decodeThreads = 1;
+  static final int _decodeThreads = math.min(4, Platform.numberOfProcessors);
   static final _runtime = resolveParakeetRuntimeForTesting(
     Platform.isAndroid,
     _decodeThreads,
@@ -1635,7 +1043,7 @@ class ParakeetAsrService {
   static const Duration offlineChunkDuration = Duration(seconds: 20);
   static const Duration offlineChunkBuffer = Duration(seconds: 2);
   static String get modelName => _model.name;
-  static const String modelParameterCount = '0.6B';
+  static String get modelParameterCount => Platform.isAndroid ? '0.6B' : '27M';
   static String get modelQuantization => _model.quantization;
   static String get computeProvider => _runtime.computeProvider;
   static String get modelSha256 => _model.sha256;
@@ -1644,6 +1052,43 @@ class ParakeetAsrService {
   );
 
   Future<_BenchmarkDeviceInfo>? _deviceInfoFuture;
+  ({
+    String assetPath,
+    String modelPath,
+    String vocabPath,
+    int modelSizeBytes,
+    String wavPath,
+    _Pcm16WaveInfo waveInfo,
+  })?
+  _preparedBenchmark;
+
+  Future<void> prepareBenchmarkAssets({
+    String assetPath = 'assets/benchmark/input_16k_mono.wav',
+  }) async {
+    await (_deviceInfoFuture ??= _loadBenchmarkDeviceInfo());
+    final deployment = Platform.isAndroid
+        ? await _loadAndroidMediaTekDeployment()
+        : null;
+    final modelPath = Platform.isAndroid
+        ? deployment!['directory'] as String
+        : await _copyModelAssetToSupportDirectory();
+    final vocabPath = Platform.isAndroid
+        ? deployment!['vocabPath'] as String
+        : '${File(modelPath).parent.path}/tokenizer.bin';
+    final modelSizeBytes = Platform.isAndroid
+        ? (deployment!['modelBytes'] as num).toInt()
+        : await File(modelPath).length() + await File(vocabPath).length();
+    final wavPath = await _copyBenchmarkAsset(assetPath);
+    final waveInfo = await _readPcm16WaveInfo(wavPath);
+    _preparedBenchmark = (
+      assetPath: assetPath,
+      modelPath: modelPath,
+      vocabPath: vocabPath,
+      modelSizeBytes: modelSizeBytes,
+      wavPath: wavPath,
+      waveInfo: waveInfo,
+    );
+  }
 
   Future<ParakeetBenchmarkResult> runWaveAssetBenchmark({
     String assetPath = 'assets/benchmark/input_16k_mono.wav',
@@ -1660,18 +1105,36 @@ class ParakeetAsrService {
         ? 0
         : math.min(_decodeThreads, logicalProcessorCount).toInt();
 
-    final androidDeployment = Platform.isAndroid
-        ? await _loadAndroidQnnDeployment()
+    final prepared = _preparedBenchmark;
+    final usePrepared = prepared != null && prepared.assetPath == assetPath;
+    final deployment = !usePrepared && Platform.isAndroid
+        ? await _loadAndroidMediaTekDeployment()
         : null;
-    final modelPath =
-        androidDeployment?['contextPath'] as String? ??
-        await _copyModelAssetToSupportDirectory();
+    final modelPath = usePrepared
+        ? prepared.modelPath
+        : Platform.isAndroid
+        ? deployment!['directory'] as String
+        : await _copyModelAssetToSupportDirectory();
+    final vocabPath = usePrepared
+        ? prepared.vocabPath
+        : Platform.isAndroid
+        ? deployment!['vocabPath'] as String
+        : '${File(modelPath).parent.path}/tokenizer.bin';
+    final modelSizeBytes = usePrepared
+        ? prepared.modelSizeBytes
+        : Platform.isAndroid
+        ? (deployment!['modelBytes'] as num).toInt()
+        : await File(modelPath).length() + await File(vocabPath).length();
     memoryMonitor.capture(label: 'model:files:ready');
 
-    final wavPath = await _copyBenchmarkAsset(assetPath);
+    final wavPath = usePrepared
+        ? prepared.wavPath
+        : await _copyBenchmarkAsset(assetPath);
     memoryMonitor.capture(label: 'asset:copied');
 
-    final waveInfo = await _readPcm16WaveInfo(wavPath);
+    final waveInfo = usePrepared
+        ? prepared.waveInfo
+        : await _readPcm16WaveInfo(wavPath);
     memoryMonitor.capture(label: 'wav:header:read');
     if (waveInfo.sampleCount == 0 || waveInfo.sampleRate != sampleRate) {
       throw StateError('Benchmark WAV must be ${sampleRate}Hz mono audio.');
@@ -1680,13 +1143,20 @@ class ParakeetAsrService {
     final audioDuration = _durationFromSamples(waveInfo.sampleCount);
     final decodeWatch = Stopwatch()..start();
     int? firstSegmentElapsedMs;
+    void handleProgress(ParakeetExtractionProgress progress) {
+      if (firstSegmentElapsedMs == null && progress.text.trim().isNotEmpty) {
+        firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
+      }
+      onProgress?.call(progress);
+    }
+
     final result = Platform.isAndroid
-        ? await _runAndroidQnnWaveDecode(
-            contextPath: modelPath,
-            vocabPath: androidDeployment!['vocabPath']! as String,
+        ? await _runAndroidMediaTekWaveDecode(
+            modelDirectory: modelPath,
+            vocabPath: vocabPath,
             wavPath: wavPath,
             audioDuration: audioDuration,
-            onProgress: onProgress,
+            onProgress: handleProgress,
           )
         : await _runWaveDecodeInBackground(
             modelPath: modelPath,
@@ -1694,19 +1164,8 @@ class ParakeetAsrService {
             waveInfo: waveInfo,
             audioDuration: audioDuration,
             memoryMonitor: memoryMonitor,
-            onProgress: (progress) {
-              if (firstSegmentElapsedMs == null &&
-                  progress.text.trim().isNotEmpty) {
-                firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
-              }
-              onProgress?.call(progress);
-            },
+            onProgress: handleProgress,
           );
-    if (Platform.isAndroid && result.text.trim().isNotEmpty) {
-      firstSegmentElapsedMs = result.windows.isEmpty
-          ? extractionWatch.elapsedMilliseconds
-          : result.windows.first.completedAtMs;
-    }
     decodeWatch.stop();
     memoryMonitor.capture(label: 'decode:complete');
 
@@ -1750,7 +1209,6 @@ class ParakeetAsrService {
     final deviceName = _configuredDeviceName.trim().isEmpty
         ? deviceInfo.deviceName
         : _configuredDeviceName.trim();
-    final modelSizeBytes = await File(modelPath).length();
     final referenceText = referenceAssetPath == null
         ? null
         : await rootBundle.loadString(referenceAssetPath);
@@ -1820,9 +1278,8 @@ class ParakeetAsrService {
         'sourceAsset': assetPath,
         'schema': 'parakeet_boundary_merges_v1',
         'merges': merged.boundaryMerges,
-        'note': Platform.isAndroid
-            ? 'Fixed-window boundary repair is applied before final screen segmentation.'
-            : 'Window overlap text de-duplication is applied before final screen segmentation.',
+        'note':
+            'Window overlap text de-duplication is applied before final screen segmentation.',
       }),
     );
     await File(ctcAlignmentPath).writeAsString(
@@ -1838,8 +1295,8 @@ class ParakeetAsrService {
         },
         'events': const <Object>[],
         'note': Platform.isAndroid
-            ? 'QNN TDT token timestamps are used directly; no CTC/DTW pass is run.'
-            : 'CrispASR word timestamps are used directly; no CTC/DTW pass is run.',
+            ? 'Parakeet TDT native encoder timestamps are preserved through window merge and subtitle segmentation.'
+            : 'Moonshine has no native word timestamps; words are distributed inside each 20 second window before overlap repair.',
       }),
     );
     await File(extractionTimingPath).writeAsString(
@@ -1852,9 +1309,11 @@ class ParakeetAsrService {
           'name': modelName,
           'parameterCount': modelParameterCount,
           'quantization': modelQuantization,
-          'engine': Platform.isAndroid ? 'qnn_htp' : 'crispasr',
+          'engine': Platform.isAndroid
+              ? 'parakeet_tdt_mediatek_hybrid'
+              : 'crispasr_moonshine_cpu',
           'provider': computeProvider,
-          'decodeThreads': _decodeThreads,
+          'decodeThreads': Platform.isAndroid ? 0 : _decodeThreads,
           'cpuCountUsed': cpuCountUsed,
           'logicalProcessorCount': logicalProcessorCount,
         },
@@ -1956,10 +1415,10 @@ class ParakeetAsrService {
         'sha256': modelSha256,
         'asset': _model.assetPath,
         'engine': Platform.isAndroid
-            ? 'Qualcomm QNN 2.47 / HTP v73'
-            : 'CrispASR 0.8.25',
+            ? 'Parakeet TDT MediaTek Neuron/Vulkan Hybrid'
+            : 'CrispASR 0.8.25 Moonshine CPU',
         'computeProvider': computeProvider,
-        'decodeThreads': _decodeThreads,
+        'decodeThreads': Platform.isAndroid ? 0 : _decodeThreads,
         'cpuCountUsed': cpuCountUsed,
       },
       'timing': {
@@ -1992,19 +1451,15 @@ class ParakeetAsrService {
         'text_chars': merged.text.trim().length,
         'token_count': merged.tokens.length,
         'decode_strategy': Platform.isAndroid
-            ? 'qnn_htp_fixed_20s_windows'
+            ? 'native_mediatek_hybrid_streaming_windows'
             : 'background_isolate_primary_window_overlap',
-        'decode_threads': _decodeThreads,
+        'decode_threads': Platform.isAndroid ? 0 : _decodeThreads,
         'compute_provider': computeProvider,
         'cpu_count_used': cpuCountUsed,
         'logical_processor_count': logicalProcessorCount,
         'chunk_seconds': offlineChunkDuration.inMilliseconds / 1000,
-        'chunk_buffer_seconds': Platform.isAndroid
-            ? 0.0
-            : offlineChunkBuffer.inMilliseconds / 1000,
-        'chunk_overlap_seconds': Platform.isAndroid
-            ? 0.0
-            : offlineChunkBuffer.inMilliseconds / 1000,
+        'chunk_buffer_seconds': offlineChunkBuffer.inMilliseconds / 1000,
+        'chunk_overlap_seconds': offlineChunkBuffer.inMilliseconds / 1000,
         'cue_count': cues.length,
         'word_count': words.length,
         'first_segment_appearance_ms': firstSegmentElapsedMs,
@@ -2086,12 +1541,162 @@ class ParakeetAsrService {
       modelQuantization: modelQuantization,
       computeProvider: computeProvider,
       modelSizeBytes: modelSizeBytes,
-      decodeThreadCount: _decodeThreads,
+      decodeThreadCount: Platform.isAndroid ? 0 : _decodeThreads,
       cpuCountUsed: cpuCountUsed,
       logicalProcessorCount: logicalProcessorCount,
     );
   }
 
+  // Retained for explicit MediaTek Neuron/Vulkan comparison probes.
+  // ignore: unused_element
+  Future<Map<String, Object?>> _loadAndroidMediaTekDeployment() async {
+    final deployment = await _benchmarkChannel.invokeMapMethod<String, Object?>(
+      'getMediaTekHybridDeploymentInfo',
+    );
+    if (deployment == null ||
+        deployment['ready'] != true ||
+        deployment['directory'] is! String ||
+        deployment['vocabPath'] is! String ||
+        deployment['modelBytes'] is! num) {
+      throw StateError(
+        'MediaTek hybrid deployment is incomplete: ${jsonEncode(deployment)}',
+      );
+    }
+    return deployment;
+  }
+
+  // ignore: unused_element
+  Future<_DecodedWaveResult> _runAndroidMediaTekWaveDecode({
+    required String modelDirectory,
+    required String vocabPath,
+    required String wavPath,
+    required Duration audioDuration,
+    ExtractionProgress? onProgress,
+  }) async {
+    final requestId = '${DateTime.now().microsecondsSinceEpoch}';
+    var lastProgressChunkIndex = -1;
+    var expectedLastProgressChunkIndex = -1;
+    final lastProgressCompleter = Completer<void>();
+    final progressSubscription = _qnnProgressChannel
+        .receiveBroadcastStream(requestId)
+        .listen(
+          (event) {
+            if (event is! String || event.isEmpty) return;
+            try {
+              final progress = jsonDecode(event) as Map<String, Object?>;
+              if (progress['status'] != 'window_completed') return;
+              final tokens = (progress['tokens'] as List<Object?>)
+                  .cast<String>();
+              final timestamps = (progress['timestamps'] as List<Object?>)
+                  .map((value) => (value as num).toDouble())
+                  .toList(growable: false);
+              final chunkIndex = math.max(
+                0,
+                (progress['segmentIndex'] as num).toInt() - 1,
+              );
+              final decodedMilliseconds = math.min(
+                audioDuration.inMilliseconds,
+                ((progress['windowEnd'] as num).toDouble() * 1000).round(),
+              );
+              lastProgressChunkIndex = math.max(
+                lastProgressChunkIndex,
+                chunkIndex,
+              );
+              if (expectedLastProgressChunkIndex >= 0 &&
+                  lastProgressChunkIndex >= expectedLastProgressChunkIndex &&
+                  !lastProgressCompleter.isCompleted) {
+                lastProgressCompleter.complete();
+              }
+              _emitExtractionProgress(
+                text: progress['text'] as String? ?? '',
+                tokens: tokens,
+                timestamps: timestamps,
+                decodedDuration: Duration(milliseconds: decodedMilliseconds),
+                audioDuration: audioDuration,
+                chunkIndex: chunkIndex,
+                onProgress: onProgress,
+              );
+            } catch (error, stackTrace) {
+              debugPrintStack(
+                label: '$_asrLogPrefix invalid MediaTek progress event: $error',
+                stackTrace: stackTrace,
+              );
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrintStack(
+              label: '$_asrLogPrefix MediaTek progress stream failed: $error',
+              stackTrace: stackTrace,
+            );
+          },
+        );
+    try {
+      // Let the EventChannel listener reach Android before native inference starts.
+      await Future<void>.delayed(Duration.zero);
+      final encoded = await _benchmarkChannel
+          .invokeMethod<String>('runMediaTekHybridWaveBenchmark', {
+            'modelDirectory': modelDirectory,
+            'vocabPath': vocabPath,
+            'wavPath': wavPath,
+            'requestId': requestId,
+          });
+      if (encoded == null || encoded.isEmpty) {
+        throw StateError('MediaTek hybrid benchmark returned no result.');
+      }
+      final json = jsonDecode(encoded) as Map<String, Object?>;
+      if (json['status'] != 'completed' ||
+          json['streamingMode'] != true ||
+          json['encoderBatchMode'] != true ||
+          json['executionMode'] != 'layer-batched' ||
+          json['npuBackendConfirmed'] != true ||
+          json['vulkanBackendConfirmed'] != true ||
+          json['cpuFallbackExcluded'] != true) {
+        throw StateError(
+          'MediaTek result did not confirm the strict layer-batched hybrid backend: '
+          '$encoded',
+        );
+      }
+      final tokens = (json['tokens'] as List<Object?>).cast<String>();
+      final timestamps = (json['timestamps'] as List<Object?>)
+          .map((value) => (value as num).toDouble())
+          .toList(growable: false);
+      final windows = (json['windows'] as List<Object?>)
+          .cast<Map<String, Object?>>()
+          .map(_decodedWindowFromJson)
+          .toList(growable: false);
+      final text = json['text'] as String? ?? '';
+      expectedLastProgressChunkIndex = windows.length - 1;
+      if (lastProgressChunkIndex < expectedLastProgressChunkIndex) {
+        await Future.any<void>([
+          lastProgressCompleter.future,
+          Future<void>.delayed(const Duration(seconds: 1)),
+        ]);
+      }
+      if (lastProgressChunkIndex < expectedLastProgressChunkIndex) {
+        _emitExtractionProgress(
+          text: text,
+          tokens: tokens,
+          timestamps: timestamps,
+          decodedDuration: audioDuration,
+          audioDuration: audioDuration,
+          chunkIndex: windows.isEmpty ? 0 : windows.length - 1,
+          onProgress: onProgress,
+        );
+      }
+      debugPrint('$_asrLogPrefix Android MediaTek result: $encoded');
+      return _DecodedWaveResult(
+        text: text,
+        tokens: tokens,
+        timestamps: timestamps,
+        windows: windows,
+      );
+    } finally {
+      await progressSubscription.cancel();
+    }
+  }
+
+  // Retained for explicit Snapdragon comparison probes.
+  // ignore: unused_element
   Future<Map<String, Object?>> _loadAndroidQnnDeployment() async {
     final probe = await _benchmarkChannel.invokeMapMethod<String, Object?>(
       'probeQnnHtp',
@@ -2112,6 +1717,7 @@ class ParakeetAsrService {
     return deployment;
   }
 
+  // ignore: unused_element
   Future<_DecodedWaveResult> _runAndroidQnnWaveDecode({
     required String contextPath,
     required String vocabPath,
@@ -2338,6 +1944,7 @@ class ParakeetAsrService {
         'decode_threads': _decodeThreads,
         'use_gpu': _runtime.useGpu,
         'gpu_backend': _runtime.gpuBackend,
+        'model_backend': 'moonshine',
       },
       debugName: 'parakeet-asr-decode',
       onError: errorPort.sendPort,
@@ -2394,7 +2001,7 @@ class ParakeetAsrService {
       memoryMonitor.capture(label: 'isolate:start');
       final session = CrispasrSession.openWithParams(
         message['model_path']! as String,
-        backend: 'parakeet',
+        backend: message['model_backend']! as String,
         nThreads: message['decode_threads']! as int,
         useGpu: message['use_gpu']! as bool,
         gpuBackend: message['gpu_backend'] as String?,
@@ -2509,7 +2116,11 @@ class ParakeetAsrService {
           break;
         }
 
-        final samples = converter.convert(bytes);
+        final paddedByteLength = chunkSamples * blockAlign;
+        final inputBytes = bytes.length == paddedByteLength
+            ? bytes
+            : (Uint8List(paddedByteLength)..setRange(0, bytes.length, bytes));
+        final samples = converter.convert(inputBytes);
         final windowTokens = <String>[];
         final windowTimestamps = <double>[];
         final windowText = StringBuffer();
@@ -2518,8 +2129,34 @@ class ParakeetAsrService {
         final chunkStartSeconds = chunkStartSamples / sampleRate;
         final windowEndSeconds = windowEndSamples / sampleRate;
         for (final segment in chunkResult) {
-          for (final word in segment.words) {
-            final globalTimestamp = word.start + chunkStartSeconds;
+          final segmentWords = <({String text, double start, double end})>[
+            for (final word in segment.words)
+              if (word.text.trim().isNotEmpty)
+                (text: word.text, start: word.start, end: word.end),
+          ];
+          if (segmentWords.isEmpty) {
+            segmentWords.addAll(
+              segment.text
+                  .trim()
+                  .split(RegExp(r'\s+'))
+                  .where((word) => word.isNotEmpty)
+                  .map((word) => (text: word, start: -1.0, end: -1.0)),
+            );
+          }
+          final windowSeconds =
+              (windowEndSamples - windowStartSamples) / sampleRate;
+          for (
+            var wordIndex = 0;
+            wordIndex < segmentWords.length;
+            wordIndex++
+          ) {
+            final word = segmentWords[wordIndex];
+            final hasNativeTimestamp =
+                word.start.isFinite && word.start >= 0 && word.end > word.start;
+            final localTimestamp = hasNativeTimestamp
+                ? word.start
+                : windowSeconds * wordIndex / segmentWords.length;
+            final globalTimestamp = localTimestamp + chunkStartSeconds;
             if (globalTimestamp > windowEndSeconds + 0.02) continue;
             final token = _crispasrWordToken(word.text);
             if (token.isEmpty) continue;
@@ -2548,6 +2185,7 @@ class ParakeetAsrService {
             text: windowText.toString(),
             tokens: List<String>.of(windowTokens),
             timestamps: List<double>.of(windowTimestamps),
+            inputAudioSeconds: samples.length / sampleRate,
           ),
         );
         memoryMonitor.capture(
@@ -2666,34 +2304,48 @@ class ParakeetAsrService {
 
   Future<String> _copyModelAssetToSupportDirectory() async {
     final supportDir = await getApplicationSupportDirectory();
-    final modelDir = Directory(
-      '${supportDir.path}/${Platform.isAndroid ? 'parakeet_tdt_q3' : 'parakeet_tdt_q4'}',
-    );
+    final modelDir = Directory('${supportDir.path}/moonshine_tiny_q4');
     if (!modelDir.existsSync()) {
       modelDir.createSync(recursive: true);
     }
 
-    final file = File('${modelDir.path}/${_model.assetPath.split('/').last}');
-    if (!file.existsSync() || file.lengthSync() == 0) {
+    const tokenizerAssetPath = 'assets/moonshine_tiny_q4/tokenizer.bin';
+    final deployments = <({String assetPath, File file})>[
+      (
+        assetPath: _model.assetPath,
+        file: File('${modelDir.path}/${_model.assetPath.split('/').last}'),
+      ),
+      (
+        assetPath: tokenizerAssetPath,
+        file: File('${modelDir.path}/tokenizer.bin'),
+      ),
+    ];
+    for (final deployment in deployments) {
+      if (deployment.file.existsSync() && deployment.file.lengthSync() > 0) {
+        continue;
+      }
       if (Platform.isAndroid) {
         final copiedPath = await _benchmarkChannel.invokeMethod<String>(
           'copyAssetToFile',
-          {'androidAssetPath': _model.assetPath, 'outputPath': file.path},
+          {
+            'assetPath': deployment.assetPath,
+            'outputPath': deployment.file.path,
+          },
         );
-        if (copiedPath == null ||
-            copiedPath.isEmpty ||
-            !file.existsSync() ||
-            file.lengthSync() == 0) {
+        if (copiedPath == null || copiedPath.isEmpty) {
           throw StateError(
-            'Android model asset copy did not produce ${file.path}.',
+            'Android model asset copy did not produce ${deployment.file.path}.',
           );
         }
-        return file.path;
+      } else {
+        final data = await _loadRequiredAsset(deployment.assetPath);
+        await deployment.file.writeAsBytes(
+          data.buffer.asUint8List(),
+          flush: true,
+        );
       }
-      final data = await _loadRequiredAsset(_model.assetPath);
-      await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
     }
-    return file.path;
+    return deployments.first.file.path;
   }
 
   Future<ByteData> _loadRequiredAsset(String assetPath) async {
@@ -2712,6 +2364,9 @@ class ParakeetAsrService {
     }
 
     final file = File('${benchmarkDir.path}/input_16k_mono.wav');
+    if (file.existsSync() && file.lengthSync() > 0) {
+      return file.path;
+    }
     final data = await _loadBenchmarkAsset(assetPath);
     await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
     return file.path;

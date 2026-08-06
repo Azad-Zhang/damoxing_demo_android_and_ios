@@ -16,7 +16,9 @@ class BenchmarkApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试',
+      title: Platform.isAndroid
+          ? 'Parakeet TDT MediaTek Hybrid 测试'
+          : 'INT4 字幕性能测试',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF087F68),
@@ -47,6 +49,26 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   ParakeetExtractionProgress? _progress;
   String? _error;
   var _running = false;
+  var _preparing = Platform.isAndroid;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) {
+      _prepareBenchmark();
+    }
+  }
+
+  Future<void> _prepareBenchmark() async {
+    try {
+      await _service.prepareBenchmarkAssets(assetPath: _audioAsset);
+    } catch (error, stackTrace) {
+      debugPrintStack(label: '$error', stackTrace: stackTrace);
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+  }
 
   Future<void> _runBenchmark() async {
     if (_running) return;
@@ -82,7 +104,15 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   Widget build(BuildContext context) {
     final result = _result;
     final progress = _progress;
-    final transcript = result?.text ?? progress?.text ?? '运行后在这里增量显示识别结果。';
+    final transcript =
+        result?.text ??
+        progress?.text ??
+        (Platform.isAndroid
+            ? '完整测试音频：input_16k_mono.wav\n'
+                  '时长：689.284 秒 · 35 个 20 秒窗口\n\n'
+                  '点击下方按钮后，将运行 Parakeet TDT 0.6B；'
+                  '每个完整窗口完成后立即上屏。'
+            : '运行后在这里增量显示识别结果。');
     final fraction =
         progress == null || progress.audioDuration.inMilliseconds == 0
         ? null
@@ -91,7 +121,11 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试'),
+        title: Text(
+          Platform.isAndroid
+              ? 'Parakeet TDT MediaTek Hybrid 测试'
+              : 'INT4 字幕性能测试',
+        ),
       ),
       body: SafeArea(
         child: ListView(
@@ -100,10 +134,10 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             _InfoCard(
               icon: Icons.memory,
               title: Platform.isAndroid
-                  ? 'NVIDIA Parakeet TDT 0.6B · QNN Mixed W4/W8 A16'
-                  : 'NVIDIA Parakeet TDT 0.6B · INT4',
+                  ? 'Parakeet TDT 0.6B · MediaTek Hybrid INT8'
+                  : 'Moonshine Tiny 27M · INT4 Q4_K',
               subtitle: Platform.isAndroid
-                  ? 'HTP v73 强制推理 · 20s 固定窗口 · 禁止 CPU/Vulkan 回退'
+                  ? 'Neuron NPU + Mali Vulkan · 35×20s · TDT 原生时间戳 · 逐窗上屏'
                   : '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
             ),
             const SizedBox(height: 14),
@@ -132,15 +166,21 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               const SizedBox(height: 8),
               Text(
                 progress == null
-                    ? '正在加载 QNN context 并初始化 HTP...'
+                    ? Platform.isAndroid
+                          ? '正在恢复 Parakeet Hybrid 图缓存并初始化 NPU/Vulkan...'
+                          : '正在初始化模型...'
                     : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}',
               ),
             ] else
               Text(
                 _error ??
-                    (result == null
+                    (_preparing
                         ? Platform.isAndroid
-                              ? '点击下方按钮开始 HTP 字幕提取。'
+                              ? '正在一次性预热 20 层 Parakeet NPU 图；完成后完整测试将复用同一引擎。'
+                              : '正在准备模型与测试音频，完成后即可开始。'
+                        : result == null
+                        ? Platform.isAndroid
+                              ? '点击下方按钮，亲自运行完整音频端到端测试。'
                               : '点击下方按钮开始固定样本测试。'
                         : '测试完成，原始字幕和最终上屏文件已保存。'),
                 style: TextStyle(
@@ -163,9 +203,17 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             ],
             const SizedBox(height: 20),
             FilledButton.icon(
-              onPressed: _running ? null : _runBenchmark,
+              onPressed: _running || _preparing ? null : _runBenchmark,
               icon: const Icon(Icons.closed_caption),
-              label: Text(_running ? '提取中...' : '开始提取'),
+              label: Text(
+                Platform.isAndroid
+                    ? (_preparing
+                          ? '正在准备...'
+                          : _running
+                          ? '完整音频识别中...'
+                          : '开始完整 689 秒测试')
+                    : (_running ? '提取中...' : '开始提取'),
+              ),
             ),
           ],
         ),
@@ -216,8 +264,12 @@ class _Metrics extends StatelessWidget {
       ),
       ('RSS 增量', _bytes(result.memoryPressure.peakIncreaseBytes)),
       ('采样平均 RSS', _bytes(result.memoryPressure.averageCurrentRssBytes)),
-      ('推理线程数', '${result.decodeThreadCount}'),
-      ('CPU 使用数', '${result.cpuCountUsed} / ${result.logicalProcessorCount}'),
+      if (result.decodeThreadCount > 0)
+        ('推理线程数', '${result.decodeThreadCount}'),
+      if (result.cpuCountUsed > 0)
+        ('CPU 使用数', '${result.cpuCountUsed} / ${result.logicalProcessorCount}')
+      else
+        ('CPU 回退', '禁止'),
       ('计算后端', result.computeProvider),
     ];
 
