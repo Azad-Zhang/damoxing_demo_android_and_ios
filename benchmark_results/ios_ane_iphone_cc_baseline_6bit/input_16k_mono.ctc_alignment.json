@@ -1,0 +1,13 @@
+{
+  "videoId": "input_16k_mono",
+  "sourceAsset": "assets/benchmark/input_16k_mono.wav",
+  "schema": "parakeet_ctc_alignment_v1",
+  "summary": {
+    "status": "not_available",
+    "alignedWordCount": 0,
+    "failedSubtitleCount": null,
+    "partialSubtitleCount": null
+  },
+  "events": [],
+  "note": "FluidAudio Core ML token timestamps are used directly; no CTC/DTW pass is run."
+}

@@ -1,0 +1,598 @@
+{
+  "videoId": "input_16k_mono",
+  "sourceAsset": "assets/benchmark/input_16k_mono.wav",
+  "schema": "parakeet_boundary_merges_v1",
+  "merges": [
+    {
+      "segmentIndex": 6,
+      "boundary": 100.0,
+      "action": "boundary_sentence_merge",
+      "previousSubtitle": {
+        "start": 98.16,
+        "end": 100.0,
+        "text": "Now, when we talk about his",
+        "words": [
+          {
+            "word": "Now,",
+            "start": 98.16,
+            "end": 98.4,
+            "word_index": 0
+          },
+          {
+            "word": "when",
+            "start": 98.4,
+            "end": 98.64,
+            "word_index": 1
+          },
+          {
+            "word": "we",
+            "start": 98.64,
+            "end": 98.88,
+            "word_index": 2
+          },
+          {
+            "word": "talk",
+            "start": 98.88,
+            "end": 99.2,
+            "word_index": 3
+          },
+          {
+            "word": "about",
+            "start": 99.2,
+            "end": 99.52,
+            "word_index": 4
+          },
+          {
+            "word": "his",
+            "start": 99.52,
+            "end": 100.0,
+            "word_index": 5
+          }
+        ]
+      },
+      "nextSubtitle": {
+        "start": 100.08,
+        "end": 102.88,
+        "text": "gacy, his legislative legacy, perhaps,",
+        "words": [
+          {
+            "word": "gacy,",
+            "start": 100.08,
+            "end": 100.72,
+            "word_index": 0
+          },
+          {
+            "word": "his",
+            "start": 100.72,
+            "end": 100.88,
+            "word_index": 1
+          },
+          {
+            "word": "legislative",
+            "start": 100.88,
+            "end": 101.76,
+            "word_index": 2
+          },
+          {
+            "word": "legacy,",
+            "start": 101.76,
+            "end": 102.48,
+            "word_index": 3
+          },
+          {
+            "word": "perhaps,",
+            "start": 102.48,
+            "end": 102.88,
+            "word_index": 4
+          }
+        ]
+      },
+      "mergedSubtitle": {
+        "start": 98.16,
+        "end": 102.88,
+        "text": "Now, when we talk about his gacy, his legislative legacy, perhaps,",
+        "words": [
+          {
+            "word": "Now,",
+            "start": 98.16,
+            "end": 98.4,
+            "word_index": 0
+          },
+          {
+            "word": "when",
+            "start": 98.4,
+            "end": 98.64,
+            "word_index": 1
+          },
+          {
+            "word": "we",
+            "start": 98.64,
+            "end": 98.88,
+            "word_index": 2
+          },
+          {
+            "word": "talk",
+            "start": 98.88,
+            "end": 99.2,
+            "word_index": 3
+          },
+          {
+            "word": "about",
+            "start": 99.2,
+            "end": 99.52,
+            "word_index": 4
+          },
+          {
+            "word": "his",
+            "start": 99.52,
+            "end": 100.0,
+            "word_index": 5
+          },
+          {
+            "word": "gacy,",
+            "start": 100.08,
+            "end": 100.72,
+            "word_index": 6
+          },
+          {
+            "word": "his",
+            "start": 100.72,
+            "end": 100.88,
+            "word_index": 7
+          },
+          {
+            "word": "legislative",
+            "start": 100.88,
+            "end": 101.76,
+            "word_index": 8
+          },
+          {
+            "word": "legacy,",
+            "start": 101.76,
+            "end": 102.48,
+            "word_index": 9
+          },
+          {
+            "word": "perhaps,",
+            "start": 102.48,
+            "end": 102.88,
+            "word_index": 10
+          }
+        ]
+      }
+    },
+    {
+      "segmentIndex": 11,
+      "boundary": 200.0,
+      "action": "boundary_sentence_merge",
+      "previousSubtitle": {
+        "start": 199.52,
+        "end": 200.0,
+        "text": "I mean, my",
+        "words": [
+          {
+            "word": "I",
+            "start": 199.52,
+            "end": 199.6,
+            "word_index": 0
+          },
+          {
+            "word": "mean,",
+            "start": 199.6,
+            "end": 199.76,
+            "word_index": 1
+          },
+          {
+            "word": "my",
+            "start": 199.76,
+            "end": 200.0,
+            "word_index": 2
+          }
+        ]
+      },
+      "nextSubtitle": {
+        "start": 200.0,
+        "end": 204.48,
+        "text": "my goodness gracious, this was a political disaster.",
+        "words": [
+          {
+            "word": "my",
+            "start": 200.0,
+            "end": 200.32,
+            "word_index": 0
+          },
+          {
+            "word": "goodness",
+            "start": 200.32,
+            "end": 200.8,
+            "word_index": 1
+          },
+          {
+            "word": "gracious,",
+            "start": 200.8,
+            "end": 201.68,
+            "word_index": 2
+          },
+          {
+            "word": "this",
+            "start": 201.68,
+            "end": 201.92,
+            "word_index": 3
+          },
+          {
+            "word": "was",
+            "start": 201.92,
+            "end": 202.24,
+            "word_index": 4
+          },
+          {
+            "word": "a",
+            "start": 202.24,
+            "end": 202.56,
+            "word_index": 5
+          },
+          {
+            "word": "political",
+            "start": 202.56,
+            "end": 203.44,
+            "word_index": 6
+          },
+          {
+            "word": "disaster.",
+            "start": 203.44,
+            "end": 204.48,
+            "word_index": 7
+          }
+        ]
+      },
+      "mergedSubtitle": {
+        "start": 199.52,
+        "end": 203.44,
+        "text": "I mean, my goodness gracious, this was a political disaster.",
+        "words": [
+          {
+            "word": "I",
+            "start": 199.52,
+            "end": 199.6,
+            "word_index": 0
+          },
+          {
+            "word": "mean,",
+            "start": 199.6,
+            "end": 199.76,
+            "word_index": 1
+          },
+          {
+            "word": "my",
+            "start": 199.76,
+            "end": 200.0,
+            "word_index": 2
+          },
+          {
+            "word": "my",
+            "start": 200.0,
+            "end": 200.32,
+            "word_index": 3
+          },
+          {
+            "word": "goodness",
+            "start": 200.32,
+            "end": 200.8,
+            "word_index": 4
+          },
+          {
+            "word": "gracious,",
+            "start": 200.8,
+            "end": 201.68,
+            "word_index": 5
+          },
+          {
+            "word": "this",
+            "start": 201.68,
+            "end": 201.92,
+            "word_index": 6
+          },
+          {
+            "word": "was",
+            "start": 201.92,
+            "end": 202.24,
+            "word_index": 7
+          },
+          {
+            "word": "a",
+            "start": 202.24,
+            "end": 202.56,
+            "word_index": 8
+          },
+          {
+            "word": "political",
+            "start": 202.56,
+            "end": 203.44,
+            "word_index": 9
+          }
+        ]
+      }
+    },
+    {
+      "segmentIndex": 22,
+      "boundary": 420.0,
+      "action": "boundary_sentence_merge",
+      "previousSubtitle": {
+        "start": 418.8,
+        "end": 420.0,
+        "text": "Capitalism is on the",
+        "words": [
+          {
+            "word": "Capitalism",
+            "start": 418.8,
+            "end": 419.44,
+            "word_index": 0
+          },
+          {
+            "word": "is",
+            "start": 419.44,
+            "end": 419.6,
+            "word_index": 1
+          },
+          {
+            "word": "on",
+            "start": 419.6,
+            "end": 419.68,
+            "word_index": 2
+          },
+          {
+            "word": "the",
+            "start": 419.68,
+            "end": 420.0,
+            "word_index": 3
+          }
+        ]
+      },
+      "nextSubtitle": {
+        "start": 420.0,
+        "end": 422.4,
+        "text": "decline among Democrats, and again,",
+        "words": [
+          {
+            "word": "decline",
+            "start": 420.0,
+            "end": 420.56,
+            "word_index": 0
+          },
+          {
+            "word": "among",
+            "start": 420.56,
+            "end": 420.8,
+            "word_index": 1
+          },
+          {
+            "word": "Democrats,",
+            "start": 420.8,
+            "end": 421.68,
+            "word_index": 2
+          },
+          {
+            "word": "and",
+            "start": 421.68,
+            "end": 421.92,
+            "word_index": 3
+          },
+          {
+            "word": "again,",
+            "start": 421.92,
+            "end": 422.4,
+            "word_index": 4
+          }
+        ]
+      },
+      "mergedSubtitle": {
+        "start": 418.8,
+        "end": 422.4,
+        "text": "Capitalism is on the decline among Democrats, and again,",
+        "words": [
+          {
+            "word": "Capitalism",
+            "start": 418.8,
+            "end": 419.44,
+            "word_index": 0
+          },
+          {
+            "word": "is",
+            "start": 419.44,
+            "end": 419.6,
+            "word_index": 1
+          },
+          {
+            "word": "on",
+            "start": 419.6,
+            "end": 419.68,
+            "word_index": 2
+          },
+          {
+            "word": "the",
+            "start": 419.68,
+            "end": 420.0,
+            "word_index": 3
+          },
+          {
+            "word": "decline",
+            "start": 420.0,
+            "end": 420.56,
+            "word_index": 4
+          },
+          {
+            "word": "among",
+            "start": 420.56,
+            "end": 420.8,
+            "word_index": 5
+          },
+          {
+            "word": "Democrats,",
+            "start": 420.8,
+            "end": 421.68,
+            "word_index": 6
+          },
+          {
+            "word": "and",
+            "start": 421.68,
+            "end": 421.92,
+            "word_index": 7
+          },
+          {
+            "word": "again,",
+            "start": 421.92,
+            "end": 422.4,
+            "word_index": 8
+          }
+        ]
+      }
+    },
+    {
+      "segmentIndex": 24,
+      "boundary": 460.0,
+      "action": "boundary_sentence_merge",
+      "previousSubtitle": {
+        "start": 459.6,
+        "end": 460.0,
+        "text": "You go to North Americ",
+        "words": [
+          {
+            "word": "You",
+            "start": 459.6,
+            "end": 459.68,
+            "word_index": 0
+          },
+          {
+            "word": "go",
+            "start": 459.68,
+            "end": 459.76,
+            "word_index": 1
+          },
+          {
+            "word": "to",
+            "start": 459.76,
+            "end": 459.84,
+            "word_index": 2
+          },
+          {
+            "word": "North",
+            "start": 459.84,
+            "end": 459.85,
+            "word_index": 3
+          },
+          {
+            "word": "Americ",
+            "start": 459.85,
+            "end": 460.0,
+            "word_index": 4
+          }
+        ]
+      },
+      "nextSubtitle": {
+        "start": 460.0,
+        "end": 461.44,
+        "text": "ew York's 7th District, right?",
+        "words": [
+          {
+            "word": "ew",
+            "start": 460.0,
+            "end": 460.08,
+            "word_index": 0
+          },
+          {
+            "word": "York's",
+            "start": 460.08,
+            "end": 460.41,
+            "word_index": 1
+          },
+          {
+            "word": "7th",
+            "start": 460.48,
+            "end": 460.72,
+            "word_index": 2
+          },
+          {
+            "word": "District,",
+            "start": 460.72,
+            "end": 461.04,
+            "word_index": 3
+          },
+          {
+            "word": "right?",
+            "start": 461.04,
+            "end": 461.44,
+            "word_index": 4
+          }
+        ]
+      },
+      "mergedSubtitle": {
+        "start": 459.6,
+        "end": 461.44,
+        "text": "You go to North Americ ew York's 7th District, right?",
+        "words": [
+          {
+            "word": "You",
+            "start": 459.6,
+            "end": 459.68,
+            "word_index": 0
+          },
+          {
+            "word": "go",
+            "start": 459.68,
+            "end": 459.76,
+            "word_index": 1
+          },
+          {
+            "word": "to",
+            "start": 459.76,
+            "end": 459.84,
+            "word_index": 2
+          },
+          {
+            "word": "North",
+            "start": 459.84,
+            "end": 459.85,
+            "word_index": 3
+          },
+          {
+            "word": "Americ",
+            "start": 459.85,
+            "end": 460.0,
+            "word_index": 4
+          },
+          {
+            "word": "ew",
+            "start": 460.0,
+            "end": 460.08,
+            "word_index": 5
+          },
+          {
+            "word": "York's",
+            "start": 460.08,
+            "end": 460.41,
+            "word_index": 6
+          },
+          {
+            "word": "7th",
+            "start": 460.48,
+            "end": 460.72,
+            "word_index": 7
+          },
+          {
+            "word": "District,",
+            "start": 460.72,
+            "end": 461.04,
+            "word_index": 8
+          },
+          {
+            "word": "right?",
+            "start": 461.04,
+            "end": 461.44,
+            "word_index": 9
+          }
+        ]
+      }
+    }
+  ],
+  "note": "Window overlap text de-duplication is applied before final screen segmentation."
+}
