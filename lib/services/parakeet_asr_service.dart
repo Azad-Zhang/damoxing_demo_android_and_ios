@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:crispasr/crispasr.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -14,6 +16,103 @@ import 'subtitle_tools.dart';
 
 const _asrLogPrefix = '[ParakeetASR]';
 const _benchmarkChannel = MethodChannel('parakeet_asr/benchmark');
+
+typedef _NnrtProbeNative = Pointer<Utf8> Function(Pointer<Utf8>, Int32);
+typedef _NnrtProbeDart = Pointer<Utf8> Function(Pointer<Utf8>, int);
+
+const _nnrtProbeModelPath = String.fromEnvironment(
+  'PARAKEET_NNRT_MODEL_PATH',
+  defaultValue:
+      '/data/storage/el2/base/files/parakeet_tdt_nnrt/encoder_fp16.ms',
+);
+const _nnrtProbeRuns = int.fromEnvironment(
+  'PARAKEET_NNRT_PROBE_RUNS',
+  defaultValue: 1,
+);
+const _nnrtProbeModelUrl = String.fromEnvironment('PARAKEET_NNRT_MODEL_URL');
+
+class _NnrtProbeRequest {
+  const _NnrtProbeRequest({required this.modelPath, required this.runs});
+
+  final String modelPath;
+  final int runs;
+}
+
+String _runPortableNnrtEncoderProbe(_NnrtProbeRequest request) {
+  try {
+    final library = DynamicLibrary.open('libparakeet_nnrt.so');
+    final probe = library.lookupFunction<_NnrtProbeNative, _NnrtProbeDart>(
+      'parakeet_nnrt_probe_json',
+    );
+    final nativePath = request.modelPath.toNativeUtf8();
+    try {
+      final result = probe(nativePath, request.runs);
+      return result == nullptr
+          ? 'NNRT probe returned null'
+          : result.toDartString();
+    } finally {
+      malloc.free(nativePath);
+    }
+  } catch (error, stackTrace) {
+    return 'NNRT probe failed: $error\n$stackTrace';
+  }
+}
+
+Future<String> _prepareNnrtProbeModel() async {
+  if (_nnrtProbeModelUrl.isEmpty) return _nnrtProbeModelPath;
+
+  final uri = Uri.parse(_nnrtProbeModelUrl);
+  final fileName = uri.pathSegments.isEmpty
+      ? 'parakeet_encoder_probe.om'
+      : uri.pathSegments.last;
+  final supportDir = await getApplicationSupportDirectory();
+  final modelDir = Directory('${supportDir.path}/parakeet_npu_probe');
+  await modelDir.create(recursive: true);
+  final modelFile = File('${modelDir.path}/$fileName');
+
+  final client = HttpClient();
+  try {
+    final headRequest = await client.headUrl(uri);
+    final headResponse = await headRequest.close();
+    if (headResponse.statusCode != HttpStatus.ok) {
+      throw HttpException(
+        'NNRT model HEAD returned HTTP ${headResponse.statusCode}',
+        uri: uri,
+      );
+    }
+    final expectedBytes = headResponse.contentLength;
+    await headResponse.drain<void>();
+    if (expectedBytes > 0 &&
+        await modelFile.exists() &&
+        await modelFile.length() == expectedBytes) {
+      return modelFile.path;
+    }
+
+    final request = await client.getUrl(uri);
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException(
+        'NNRT model download returned HTTP ${response.statusCode}',
+        uri: uri,
+      );
+    }
+    final partialFile = File('${modelFile.path}.part');
+    final sink = partialFile.openWrite();
+    await response.pipe(sink);
+    final downloadedBytes = await partialFile.length();
+    if (expectedBytes > 0 && downloadedBytes != expectedBytes) {
+      throw StateError(
+        'NNRT model download size mismatch: '
+        '$downloadedBytes != $expectedBytes',
+      );
+    }
+    if (await modelFile.exists()) await modelFile.delete();
+    await partialFile.rename(modelFile.path);
+    return modelFile.path;
+  } finally {
+    client.close(force: true);
+  }
+}
 
 typedef MemoryPressureProgress = void Function(MemoryPressureSample sample);
 typedef ExtractionProgress = void Function(ParakeetExtractionProgress progress);
@@ -1542,13 +1641,46 @@ Map<String, Object> calculateWordErrorRateForTesting({
   required String candidate,
 }) => _calculateWordErrorRate(reference, candidate).toJson();
 
-String _crispasrWordToken(String word) {
+List<String> _crispasrWordTokens(String word) {
   final text = word.trim();
-  return text.isEmpty ? '' : ' $text';
+  if (text.isEmpty) return const [];
+  final separated = text
+      .replaceAllMapped(
+        RegExp(r'([A-Za-z])([0-9])'),
+        (match) => '${match[1]} ${match[2]}',
+      )
+      .replaceAllMapped(
+        RegExp(r'([0-9])([A-Za-z])'),
+        (match) => '${match[1]} ${match[2]}',
+      );
+  return [
+    for (final part in separated.split(RegExp(r'\s+')))
+      if (part.isNotEmpty) ' $part',
+  ];
 }
 
 @visibleForTesting
-String crispasrWordTokenForTesting(String word) => _crispasrWordToken(word);
+List<String> crispasrWordTokensForTesting(String word) =>
+    _crispasrWordTokens(word);
+
+bool _shouldCommitDecodedWord({
+  required int chunkIndex,
+  required double wordStartSeconds,
+  required double primaryStartSeconds,
+}) {
+  return chunkIndex == 0 || wordStartSeconds >= primaryStartSeconds;
+}
+
+@visibleForTesting
+bool shouldCommitDecodedWordForTesting({
+  required int chunkIndex,
+  required double wordStartSeconds,
+  required double primaryStartSeconds,
+}) => _shouldCommitDecodedWord(
+  chunkIndex: chunkIndex,
+  wordStartSeconds: wordStartSeconds,
+  primaryStartSeconds: primaryStartSeconds,
+);
 
 _WordErrorRateSummary _calculateWordErrorRate(
   String reference,
@@ -1653,7 +1785,7 @@ class ParakeetAsrService {
   static const int sampleRate = 16000;
   static const int _decodeThreads = int.fromEnvironment(
     'PARAKEET_DECODE_THREADS',
-    defaultValue: 1,
+    defaultValue: 4,
   );
   static const bool _useGpu = bool.fromEnvironment(
     'PARAKEET_USE_GPU',
@@ -1663,16 +1795,27 @@ class ParakeetAsrService {
     'PARAKEET_GPU_BACKEND',
     defaultValue: 'Vulkan',
   );
+  static const String _modelBackend = String.fromEnvironment(
+    'ASR_MODEL_BACKEND',
+    defaultValue: 'parakeet',
+  );
+  static const bool _runNnrtCapabilityProbe = bool.fromEnvironment(
+    'BENCHMARK_RUN_NNRT_PROBE',
+    defaultValue: true,
+  );
   static const Duration offlineChunkDuration = Duration(seconds: 20);
   static const Duration offlineChunkBuffer = Duration(seconds: 2);
   static const String modelName = 'NVIDIA-Parakeet-TDT-0.6B-v2-Q4_K';
   static const String modelParameterCount = '0.6B';
-  static const String modelQuantization = 'Int4';
-  static const String computeProvider = _useGpu
-      ? 'Vulkan GPU + ARMv8.2 CPU fallback / $_decodeThreads 线程'
-      : 'ARMv8.2 dotprod CPU / $_decodeThreads 线程';
+  static const String modelQuantization = 'Int4 Q4_K';
+  static final String computeProvider = _useGpu
+      ? 'Vulkan GPU + HarmonyOS ARM64 CPU fallback / $_decodeThreads 线程'
+      : Platform.operatingSystem == 'ohos'
+      ? 'HarmonyOS ARM64 NEON/dotprod + QoS CPU / $_decodeThreads 线程'
+      : 'ARM64 NEON/dotprod CPU / $_decodeThreads 线程';
   static const String modelSha256 =
       '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518';
+  static const int _expectedModelSizeBytes = 396937984;
   static const String _modelAssetPath =
       'assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf';
   static const String _configuredDeviceName = String.fromEnvironment(
@@ -1682,11 +1825,32 @@ class ParakeetAsrService {
 
   Future<BenchmarkComputeCapability> loadComputeCapability() async {
     final info = await (_deviceInfoFuture ??= _loadBenchmarkDeviceInfo());
+    var nnrtProbeSummary = 'NNRT/NPU 仅完成设备枚举；CPU ASR 基准未加载或编译 NNRT 模型。';
+    if (Platform.operatingSystem == 'ohos' && _runNnrtCapabilityProbe) {
+      try {
+        final modelPath = await _prepareNnrtProbeModel();
+        debugPrint('[ParakeetNNRTProbe] model ready: $modelPath');
+        nnrtProbeSummary =
+            await Isolate.run(
+              () => _runPortableNnrtEncoderProbe(
+                _NnrtProbeRequest(modelPath: modelPath, runs: _nnrtProbeRuns),
+              ),
+            ).timeout(
+              const Duration(minutes: 3),
+              onTimeout: () => 'NNRT probe timed out after 180s: $modelPath',
+            );
+      } catch (error, stackTrace) {
+        nnrtProbeSummary =
+            'NNRT probe preparation failed: '
+            '$error\n$stackTrace';
+      }
+    }
+    debugPrint('[ParakeetNNRTProbe] $nnrtProbeSummary');
     return BenchmarkComputeCapability(
       platform: info.platform,
       deviceName: info.deviceName,
       nnrtDevices: info.nnrtDevices,
-      nnrtProbeSummary: 'NNRT/NPU 仅完成设备枚举，未计入本轮性能结果。',
+      nnrtProbeSummary: nnrtProbeSummary,
     );
   }
 
@@ -1863,7 +2027,7 @@ class ParakeetAsrService {
         },
         'events': const <Object>[],
         'note':
-            'This Parakeet benchmark uses CrispASR word timestamps directly and does not run CTC/DTW alignment.',
+            'This Parakeet TDT benchmark uses CrispASR word timestamps directly and does not run CTC/DTW alignment.',
       }),
     );
     await File(extractionTimingPath).writeAsString(
@@ -1877,7 +2041,9 @@ class ParakeetAsrService {
           'parameterCount': modelParameterCount,
           'quantization': modelQuantization,
           'engine': 'crispasr',
-          'provider': 'cpu_single_thread',
+          'provider': Platform.operatingSystem == 'ohos'
+              ? 'harmony_arm64_neon_dotprod_qos_cpu'
+              : 'cpu',
           'decodeThreads': _decodeThreads,
           'cpuCountUsed': cpuCountUsed,
           'logicalProcessorCount': logicalProcessorCount,
@@ -2245,6 +2411,7 @@ class ParakeetAsrService {
         'decode_threads': _decodeThreads,
         'use_gpu': _useGpu,
         'gpu_backend': _gpuBackend,
+        'model_backend': _modelBackend,
       },
       debugName: 'parakeet-asr-decode',
       onError: errorPort.sendPort,
@@ -2297,9 +2464,42 @@ class ParakeetAsrService {
 
     try {
       memoryMonitor.capture(label: 'isolate:start');
+      final modelPath = message['model_path']! as String;
+      final modelFile = File(modelPath);
+      if (!modelFile.existsSync()) {
+        throw StateError('Parakeet model does not exist: $modelPath');
+      }
+      final modelLength = modelFile.lengthSync();
+      if (modelLength != _expectedModelSizeBytes) {
+        throw StateError(
+          'Parakeet model size mismatch at $modelPath: '
+          '$modelLength != $_expectedModelSizeBytes',
+        );
+      }
+      final modelHandle = modelFile.openSync();
+      late final List<int> modelHeader;
+      try {
+        modelHeader = modelHandle.readSync(4);
+      } finally {
+        modelHandle.closeSync();
+      }
+      if (modelHeader.length != 4 ||
+          modelHeader[0] != 0x47 ||
+          modelHeader[1] != 0x47 ||
+          modelHeader[2] != 0x55 ||
+          modelHeader[3] != 0x46) {
+        throw StateError(
+          'Parakeet model has an invalid GGUF header at $modelPath: '
+          '$modelHeader',
+        );
+      }
+      debugPrint(
+        '$_asrLogPrefix opening $modelPath '
+        '($modelLength bytes, backend=${message['model_backend']})',
+      );
       final session = CrispasrSession.openWithParams(
-        message['model_path']! as String,
-        backend: 'parakeet',
+        modelPath,
+        backend: message['model_backend']! as String,
         nThreads: message['decode_threads']! as int,
         useGpu: message['use_gpu']! as bool,
         gpuBackend: message['use_gpu']! as bool
@@ -2417,16 +2617,30 @@ class ParakeetAsrService {
 
         final chunkResult = session.transcribe(samples);
         final chunkStartSeconds = chunkStartSamples / sampleRate;
+        final primaryStartSeconds = primaryStartSamples / sampleRate;
         final windowEndSeconds = windowEndSamples / sampleRate;
         for (final segment in chunkResult) {
           for (final word in segment.words) {
             final globalTimestamp = word.start + chunkStartSeconds;
             if (globalTimestamp > windowEndSeconds + 0.02) continue;
-            final token = _crispasrWordToken(word.text);
-            if (token.isEmpty) continue;
-            windowTokens.add(token);
-            windowTimestamps.add(globalTimestamp);
-            _appendTokenToTranscript(windowText, token);
+            if (!_shouldCommitDecodedWord(
+              chunkIndex: chunkIndex,
+              wordStartSeconds: globalTimestamp,
+              primaryStartSeconds: primaryStartSeconds,
+            )) {
+              continue;
+            }
+            final tokens = _crispasrWordTokens(word.text);
+            if (tokens.isEmpty) continue;
+            final wordDuration = math.max(0.0, word.end - word.start);
+            for (var tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+              final token = tokens[tokenIndex];
+              final tokenTimestamp =
+                  globalTimestamp + wordDuration * tokenIndex / tokens.length;
+              windowTokens.add(token);
+              windowTimestamps.add(tokenTimestamp);
+              _appendTokenToTranscript(windowText, token);
+            }
           }
         }
 
@@ -2573,13 +2787,13 @@ class ParakeetAsrService {
 
   Future<String> _copyModelAssetToSupportDirectory() async {
     final supportDir = await getApplicationSupportDirectory();
-    final modelDir = Directory('${supportDir.path}/parakeet_tdt_q4');
+    final modelDir = Directory('${supportDir.path}/parakeet_tdt_q4_287f8a46');
     if (!modelDir.existsSync()) {
       modelDir.createSync(recursive: true);
     }
 
     final file = File('${modelDir.path}/parakeet-tdt-0.6b-v2-q4_k.gguf');
-    if (!file.existsSync() || file.lengthSync() == 0) {
+    if (!file.existsSync() || file.lengthSync() != _expectedModelSizeBytes) {
       if (Platform.isAndroid) {
         final copiedPath = await _benchmarkChannel.invokeMethod<String>(
           'copyAssetToFile',
@@ -2594,6 +2808,13 @@ class ParakeetAsrService {
       }
       final data = await _loadRequiredAsset(_modelAssetPath);
       await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
+    }
+    final copiedSize = file.lengthSync();
+    if (copiedSize != _expectedModelSizeBytes) {
+      throw StateError(
+        'Copied Parakeet model size mismatch: '
+        '$copiedSize != $_expectedModelSizeBytes at ${file.path}',
+      );
     }
     return file.path;
   }

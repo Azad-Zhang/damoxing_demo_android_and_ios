@@ -1,0 +1,81 @@
+diff --git a/src/parakeet.cpp b/src/parakeet.cpp
+--- a/src/parakeet.cpp
++++ b/src/parakeet.cpp
+@@
+         if (const char* e = getenv("CRISPASR_PARAKEET_ATT_CONTEXT")) {
+             int l = -1, r = -1;
+             if (sscanf(e, "%d,%d", &l, &r) == 2) {
+                 hp.att_context_left = l;
+                 hp.att_context_right = r;
+             }
+         }
++#if defined(__OHOS__)
++        // Kirin mobile profile: use NeMo's supported local-attention switch so
++        // 20-second windows build a banded O(T * window) encoder graph instead
++        // of full O(T^2) attention. The 32-frame left context covers 2.56 s.
++        if (hp.att_context_left < 0 && hp.att_context_right < 0) {
++            hp.att_context_left = 32;
++            hp.att_context_right = 0;
++        }
++#endif
+         // CTC head metadata (hybrid TDT+CTC models).
+@@
+     ctx->backend = pick_backend(params.use_gpu);
+     ctx->backend_cpu = ggml_backend_cpu_init();
+     if (!ctx->backend)
+         ctx->backend = ctx->backend_cpu;
++
++    // CPU backends default to their own thread count. Propagate the caller's
++    // Parakeet budget explicitly so HarmonyOS/Kirin inference actually uses
++    // the requested cores instead of only reporting that number at the API
++    // layer. Keep both backends in sync because a GPU backend may still place
++    // unsupported graph nodes on backend_cpu.
++    if (ctx->backend_cpu)
++        ggml_backend_cpu_set_n_threads(ctx->backend_cpu, ctx->n_threads);
++    if (ctx->backend && ctx->backend != ctx->backend_cpu && ggml_backend_is_cpu(ctx->backend))
++        ggml_backend_cpu_set_n_threads(ctx->backend, ctx->n_threads);
+ 
+     if (!parakeet_load_model(ctx->model, ctx->vocab, path_model, ctx->backend)) {
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@
+ #ifdef GGML_USE_OPENMP
+ #include <omp.h>
+ #endif
++
++#if defined(__OHOS__)
++#include <qos/qos.h>
++
++static void ggml_ohos_set_compute_qos(void) {
++    static _Thread_local bool qos_configured = false;
++    if (!qos_configured) {
++        qos_configured = OH_QoS_SetThreadQoS(QOS_USER_INTERACTIVE) == 0;
++    }
++}
++#endif
+@@
+         #pragma omp parallel num_threads(n_threads)
+         {
++#if defined(__OHOS__)
++            ggml_ohos_set_compute_qos();
++#endif
+             #pragma omp single
+@@
+     } else {
++#if defined(__OHOS__)
++        ggml_ohos_set_compute_qos();
++#endif
+         atomic_store_explicit(&threadpool->n_graph, 1, memory_order_relaxed);
+diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@
+     target_compile_definitions(${GGML_CPU_NAME} PRIVATE ${ARCH_DEFINITIONS})
++
++    if (CMAKE_SYSTEM_NAME STREQUAL "OHOS")
++        target_compile_definitions(${GGML_CPU_NAME} PRIVATE _GNU_SOURCE)
++        target_link_libraries(${GGML_CPU_NAME} PRIVATE qos)
++    endif()
+ 
+     if (EMSCRIPTEN)

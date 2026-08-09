@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'services/native_benchmark_environment.dart';
@@ -40,6 +42,9 @@ class BenchmarkPage extends StatefulWidget {
 class _BenchmarkPageState extends State<BenchmarkPage> {
   static const _audioAsset = 'assets/benchmark/input_16k_mono.wav';
   static const _referenceAsset = 'assets/benchmark/pua0_reference.txt';
+  static const _profileDiagnosticsPath = String.fromEnvironment(
+    'CRISPASR_PARAKEET_DIAGNOSTICS_OUT',
+  );
 
   final _service = ParakeetAsrService();
   ParakeetBenchmarkResult? _result;
@@ -48,6 +53,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   ParakeetExtractionProgress? _progress;
   String? _error;
   var _running = false;
+  var _profileDiagnosticsPrinted = false;
 
   @override
   void initState() {
@@ -79,6 +85,16 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
         },
         onProgress: (progress) {
           if (mounted) setState(() => _progress = progress);
+          if (!_profileDiagnosticsPrinted &&
+              progress.chunkIndex == 0 &&
+              _profileDiagnosticsPath.isNotEmpty) {
+            _profileDiagnosticsPrinted = true;
+            File(_profileDiagnosticsPath).readAsLines().then((lines) {
+              for (final line in lines) {
+                debugPrint('[ParakeetProfile] $line');
+              }
+            });
+          }
         },
       );
       if (mounted) setState(() => _result = result);

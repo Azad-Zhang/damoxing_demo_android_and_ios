@@ -29,12 +29,9 @@ void main() {
 
     test('preserves spaces between CrispASR word-level tokens', () {
       final tokens = [
-        'How',
-        'do',
-        'you',
-        'get',
-        'them?',
-      ].map(crispasrWordTokenForTesting).toList();
+        for (final word in ['How', 'do', 'you', 'get', 'them?'])
+          ...crispasrWordTokensForTesting(word),
+      ];
       final timestamps = [0.0, 0.2, 0.4, 0.6, 0.8];
 
       final words = buildTimedWords(
@@ -57,6 +54,39 @@ void main() {
         'them?',
       ]);
       expect(cues.single.text, 'How do you get them?');
+    });
+
+    test('splits fused alpha-numeric CrispASR words', () {
+      expect(crispasrWordTokensForTesting('plus25'), [' plus', ' 25']);
+      expect(crispasrWordTokensForTesting('a50-point'), [' a', ' 50-point']);
+      expect(crispasrWordTokensForTesting('2026'), [' 2026']);
+    });
+
+    test('commits only the primary region after the first window', () {
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 0,
+          wordStartSeconds: 18.0,
+          primaryStartSeconds: 20.0,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 1,
+          wordStartSeconds: 19.99,
+          primaryStartSeconds: 20.0,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 1,
+          wordStartSeconds: 20.0,
+          primaryStartSeconds: 20.0,
+        ),
+        isTrue,
+      );
     });
 
     test('summarizes the delay before each next window appears', () {
@@ -109,6 +139,33 @@ void main() {
           'primaryEnd': 15.0,
           'windowStart': 0.0,
           'windowEnd': 15.0,
+        },
+      ]);
+    });
+
+    test('keeps the required 20 second plus 2 second window policy', () {
+      final windows = planDecodeWindowsForTesting(
+        audioDuration: const Duration(seconds: 50),
+      );
+
+      expect(windows, [
+        {
+          'primaryStart': 0.0,
+          'primaryEnd': 20.0,
+          'windowStart': 0.0,
+          'windowEnd': 20.0,
+        },
+        {
+          'primaryStart': 20.0,
+          'primaryEnd': 40.0,
+          'windowStart': 18.0,
+          'windowEnd': 40.0,
+        },
+        {
+          'primaryStart': 40.0,
+          'primaryEnd': 50.0,
+          'windowStart': 38.0,
+          'windowEnd': 50.0,
         },
       ]);
     });
