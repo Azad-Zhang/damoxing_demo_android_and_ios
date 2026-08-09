@@ -60,6 +60,7 @@ flutter:
   assets:
     - assets/benchmark/input_16k_mono.wav
     - assets/benchmark/pua0_reference.txt
+    - assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf
     - assets/moonshine_tiny_q4/moonshine-tiny-q4_k.gguf
     - assets/moonshine_tiny_q4/tokenizer.bin
 

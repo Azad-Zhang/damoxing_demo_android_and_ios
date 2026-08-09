@@ -2,6 +2,8 @@ package com.example.parakeet_int4_benchmark
 
 import android.content.res.AssetManager
 import android.os.Build
+import android.os.Bundle
+import android.system.Os
 import android.util.Log
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
@@ -15,6 +17,21 @@ import org.json.JSONObject
 class MainActivity : FlutterActivity() {
     private var qnnProgressSink: EventChannel.EventSink? = null
     private var qnnProgressRequestId: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Keep the external 20 s + 2 s window policy unchanged while using
+        // the low-memory CPU path already validated on HarmonyOS. These are
+        // process-wide native runtime switches and must be set before Dart
+        // opens libcrispasr in the decode isolate.
+        mapOf(
+            "CRISPASR_PARAKEET_REPACK" to "1",
+            "CRISPASR_PARAKEET_FFN_Q4_0" to "1",
+            "CRISPASR_PARAKEET_QKV_Q4_0" to "1",
+            "CRISPASR_FC_PREENC_DW_DIRECT" to "1",
+            "CRISPASR_PARAKEET_GGML_DECODE" to "1",
+        ).forEach { (name, value) -> Os.setenv(name, value, false) }
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

@@ -72,14 +72,6 @@ android {
     }
 }
 
-tasks.withType<Copy>().configureEach {
-    if (name.startsWith("copyFlutterAssets")) {
-        exclude(
-            "flutter_assets/assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf",
-        )
-    }
-}
-
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

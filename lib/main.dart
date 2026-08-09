@@ -17,7 +17,7 @@ class BenchmarkApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: Platform.isAndroid
-          ? 'Parakeet TDT MediaTek Hybrid 测试'
+          ? 'Parakeet TDT MediaTek CPU 测试'
           : 'INT4 字幕性能测试',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -50,6 +50,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   String? _error;
   var _running = false;
   var _preparing = Platform.isAndroid;
+  var _prepared = !Platform.isAndroid;
 
   @override
   void initState() {
@@ -60,8 +61,16 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   }
 
   Future<void> _prepareBenchmark() async {
+    if (mounted) {
+      setState(() {
+        _preparing = true;
+        _prepared = false;
+        _error = null;
+      });
+    }
     try {
       await _service.prepareBenchmarkAssets(assetPath: _audioAsset);
+      if (mounted) setState(() => _prepared = true);
     } catch (error, stackTrace) {
       debugPrintStack(label: '$error', stackTrace: stackTrace);
       if (mounted) setState(() => _error = error.toString());
@@ -122,9 +131,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          Platform.isAndroid
-              ? 'Parakeet TDT MediaTek Hybrid 测试'
-              : 'INT4 字幕性能测试',
+          Platform.isAndroid ? 'Parakeet TDT MediaTek CPU 测试' : 'INT4 字幕性能测试',
         ),
       ),
       body: SafeArea(
@@ -134,10 +141,10 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             _InfoCard(
               icon: Icons.memory,
               title: Platform.isAndroid
-                  ? 'Parakeet TDT 0.6B · MediaTek Hybrid INT8'
+                  ? 'Parakeet TDT 0.6B · Q4_K / CPU_REPACK'
                   : 'Moonshine Tiny 27M · INT4 Q4_K',
               subtitle: Platform.isAndroid
-                  ? 'Neuron NPU + Mali Vulkan · 35×20s · TDT 原生时间戳 · 逐窗上屏'
+                  ? '4×ARM 大核 · 固定 20s + 2s · TDT 原生时间戳 · 逐窗上屏'
                   : '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
             ),
             const SizedBox(height: 14),
@@ -167,7 +174,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               Text(
                 progress == null
                     ? Platform.isAndroid
-                          ? '正在恢复 Parakeet Hybrid 图缓存并初始化 NPU/Vulkan...'
+                          ? '正在加载并重排 Parakeet Q4 权重...'
                           : '正在初始化模型...'
                     : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}',
               ),
@@ -176,7 +183,7 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
                 _error ??
                     (_preparing
                         ? Platform.isAndroid
-                              ? '正在一次性预热 20 层 Parakeet NPU 图；完成后完整测试将复用同一引擎。'
+                              ? '正在准备 378.55 MiB Parakeet 模型与固定测试音频。'
                               : '正在准备模型与测试音频，完成后即可开始。'
                         : result == null
                         ? Platform.isAndroid
@@ -203,7 +210,11 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
             ],
             const SizedBox(height: 20),
             FilledButton.icon(
-              onPressed: _running || _preparing ? null : _runBenchmark,
+              onPressed: _running || _preparing
+                  ? null
+                  : _prepared
+                  ? _runBenchmark
+                  : _prepareBenchmark,
               icon: const Icon(Icons.closed_caption),
               label: Text(
                 Platform.isAndroid
@@ -211,7 +222,9 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
                           ? '正在准备...'
                           : _running
                           ? '完整音频识别中...'
-                          : '开始完整 689 秒测试')
+                          : _prepared
+                          ? '开始完整 689 秒测试'
+                          : '重新准备引擎')
                     : (_running ? '提取中...' : '开始提取'),
               ),
             ),

@@ -8,22 +8,22 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Parakeet decode windows', () {
-    test('uses Parakeet Hybrid on Android and Moonshine only on iOS', () {
+    test('uses optimized Parakeet CPU on Android and Moonshine elsewhere', () {
       expect(resolveParakeetModelForTesting(true), (
-        name: 'NVIDIA Parakeet TDT 0.6B v2 MediaTek Hybrid INT8',
-        quantization: 'Calibrated INT8 FC + Neuron NPU + Mali Vulkan',
-        sha256: 'device-managed-mediatek-hybrid-deployment',
-        assetPath: 'files/mediatek_hybrid/parakeet-tdt-0.6b-v2',
+        name: 'NVIDIA Parakeet TDT 0.6B v2 Q4_K',
+        quantization: 'Q4_K GGUF + runtime Q4_0/CPU_REPACK',
+        sha256:
+            '287f8a46b64e7785bbd634c2d17fe178145b70266c33f7e7aa8acbf7854d8518',
+        assetPath: 'assets/parakeet_tdt_q4/parakeet-tdt-0.6b-v2-q4_k.gguf',
       ));
       expect(resolveParakeetModelForTesting(false).name, contains('Moonshine'));
     });
 
-    test('uses strict MediaTek NPU and Vulkan hybrid path', () {
+    test('uses four-thread dotprod CPU path on MediaTek', () {
       expect(resolveParakeetRuntimeForTesting(true, 8), (
-        useGpu: true,
-        gpuBackend: 'Mali Vulkan',
-        computeProvider:
-            'MediaTek Neuron NPU + Mali Vulkan + CPU direct embedding (fallback forbidden)',
+        useGpu: false,
+        gpuBackend: null,
+        computeProvider: 'ARM64 CPU (8 threads, dotprod + CPU_REPACK)',
       ));
       expect(resolveParakeetRuntimeForTesting(false, 1), (
         useGpu: false,
@@ -54,12 +54,9 @@ void main() {
 
     test('preserves spaces between CrispASR word-level tokens', () {
       final tokens = [
-        'How',
-        'do',
-        'you',
-        'get',
-        'them?',
-      ].map(crispasrWordTokenForTesting).toList();
+        for (final word in ['How', 'do', 'you', 'get', 'them?'])
+          ...crispasrWordTokensForTesting(word),
+      ];
       final timestamps = [0.0, 0.2, 0.4, 0.6, 0.8];
 
       final words = buildTimedWords(
@@ -82,6 +79,39 @@ void main() {
         'them?',
       ]);
       expect(cues.single.text, 'How do you get them?');
+    });
+
+    test('splits fused alpha-numeric CrispASR words', () {
+      expect(crispasrWordTokensForTesting('plus25'), [' plus', ' 25']);
+      expect(crispasrWordTokensForTesting('a50-point'), [' a', ' 50-point']);
+      expect(crispasrWordTokensForTesting('2026'), [' 2026']);
+    });
+
+    test('commits only the primary region after the first window', () {
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 0,
+          wordStartSeconds: 18.0,
+          primaryStartSeconds: 20.0,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 1,
+          wordStartSeconds: 19.99,
+          primaryStartSeconds: 20.0,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldCommitDecodedWordForTesting(
+          chunkIndex: 1,
+          wordStartSeconds: 20.0,
+          primaryStartSeconds: 20.0,
+        ),
+        isTrue,
+      );
     });
 
     test('preserves TDT words emitted at the same encoder timestamp', () {
@@ -126,15 +156,42 @@ void main() {
         },
         {
           'primaryStart': 20.0,
-          'primaryEnd': 38.0,
+          'primaryEnd': 40.0,
           'windowStart': 18.0,
-          'windowEnd': 38.0,
+          'windowEnd': 40.0,
         },
         {
-          'primaryStart': 38.0,
+          'primaryStart': 40.0,
           'primaryEnd': 45.0,
-          'windowStart': 36.0,
+          'windowStart': 38.0,
           'windowEnd': 45.0,
+        },
+      ]);
+    });
+
+    test('keeps the required 20 second plus 2 second window policy', () {
+      final windows = planDecodeWindowsForTesting(
+        audioDuration: const Duration(seconds: 50),
+      );
+
+      expect(windows, [
+        {
+          'primaryStart': 0.0,
+          'primaryEnd': 20.0,
+          'windowStart': 0.0,
+          'windowEnd': 20.0,
+        },
+        {
+          'primaryStart': 20.0,
+          'primaryEnd': 40.0,
+          'windowStart': 18.0,
+          'windowEnd': 40.0,
+        },
+        {
+          'primaryStart': 40.0,
+          'primaryEnd': 50.0,
+          'windowStart': 38.0,
+          'windowEnd': 50.0,
         },
       ]);
     });
