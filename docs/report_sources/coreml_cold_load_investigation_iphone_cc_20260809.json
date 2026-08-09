@@ -1,0 +1,282 @@
+{
+  "title": "Core ML / ANE 冷加载耗时调查报告",
+  "subtitle": "iPhone 12 Pro（A14）· 0.6B Parakeet · 4-bit 量化与并行加载实验",
+  "version": "v1.0 · 2026-08-09",
+  "footer": "用途：供 Core ML / iOS 性能同事协助定位；数据来自 iPhone CC 真机。",
+  "summary": [
+    {
+      "label": "问题定义",
+      "text": "A14 上 4-bit Core ML 模型冷加载约 47.833 秒，首窗实际推理仅约 0.532 秒。"
+    },
+    {
+      "label": "已排除",
+      "text": "测试不包含网络下载；模型已是 `.mlmodelc` 并提前放入 App 数据容器。"
+    },
+    {
+      "label": "实验结论",
+      "text": "两路并行加载没有加速，模型加载增至 48.809 秒，平均 RSS 增加约 14.79 MiB。"
+    }
+  ],
+  "hero_callout": {
+    "tone": "red",
+    "title": "核心结论",
+    "text": "48 秒主要发生在 `MLModel(contentsOf:configuration:)` 的设备侧加载 / ANE 特化阶段，不是下载，也不是 20 秒窗口推理。并行加载存在明显资源争用，不建议采用。"
+  },
+  "sections": [
+    {
+      "title": "一、问题与测试边界",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "重点设备为 iPhone CC：iPhone 12 Pro、A14、iOS 18.7.8。模型为 NVIDIA Parakeet TDT 0.6B v2，运行时 FluidAudio 0.15.5。"
+        },
+        {
+          "type": "table",
+          "headers": ["模块", "Compute Units", "说明"],
+          "rows": [
+            ["Preprocessor", "cpuOnly", "CPU 前处理"],
+            ["Encoder", "cpuAndNeuralEngine", "主模型，4-bit 后约 298.958 MiB"],
+            ["Decoder", "cpuAndNeuralEngine", "约 13.78 MiB"],
+            ["JointDecision", "cpuAndNeuralEngine", "约 3.31 MiB"]
+          ],
+          "widths": [1.25, 1.65, 2.5]
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "测试音频 689.284 秒，16 kHz 单声道 PCM16。",
+            "20 秒主窗口 + 2 秒左重叠，共 35 个窗口。",
+            "GPU 排除；Encoder、Decoder、Joint 允许 ANE 与 CPU 调度。",
+            "模型提前写入 App 数据容器，计时期间没有网络下载。"
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "blue",
+          "title": "计时口径",
+          "text": "首窗计时从 `loadManagerIfNeeded()` 之前开始，因此包含模型冷加载。4-bit 顺序版首窗 48.365 秒，其中模型加载 47.833 秒，剩余约 0.532 秒才是 WAV 读取和首窗推理。"
+        }
+      ]
+    },
+    {
+      "title": "二、真机结果",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "2.1 A14 三组数据"
+        },
+        {
+          "type": "table",
+          "headers": ["指标", "6-bit 顺序", "4-bit 顺序", "4-bit 并行"],
+          "rows": [
+            ["模型大小", "442.9 MiB", "316.375 MiB", "316.375 MiB"],
+            ["Core ML 加载", "38.877 s", "47.833 s", "48.809 s"],
+            ["首窗出现", "39.410 s", "48.365 s", "49.329 s"],
+            ["首窗阶段（扣加载）", "0.533 s", "0.532 s", "0.520 s"],
+            ["平均窗口", "373 ms", "385 ms", "423 ms"],
+            ["总提取", "52.302 s", "61.632 s", "63.943 s"],
+            ["峰值 RSS", "549.83 MiB", "450.00 MiB", "452.95 MiB"],
+            ["平均 RSS", "429.53 MiB", "372.78 MiB", "387.57 MiB"],
+            ["WER", "4.0558%", "4.1430%", "4.1430%"]
+          ],
+          "widths": [1.6, 1.25, 1.25, 1.25]
+        },
+        {
+          "type": "callout",
+          "tone": "green",
+          "title": "4-bit 的收益",
+          "text": "模型体积减少 28.57%，峰值 RSS 下降约 99.83 MiB，平均 RSS 下降约 56.75 MiB，WER 仍低于 5%。稳态窗口仅慢约 3.2%。"
+        },
+        {
+          "type": "callout",
+          "tone": "yellow",
+          "title": "4-bit 的代价",
+          "text": "A14 冷加载从 38.877 秒增加到 47.833 秒，增长 23.04%。模型更小但加载更慢，说明瓶颈不是简单的磁盘 I/O。"
+        },
+        {
+          "type": "heading",
+          "text": "2.2 芯片代际对照"
+        },
+        {
+          "type": "table",
+          "headers": ["同一 6-bit 模型", "A14 / iPhone 12 Pro", "A18 Pro / iPhone 16 Pro"],
+          "rows": [
+            ["冷加载", "38.877 s", "15.980 s"],
+            ["冷启动首窗", "39.410 s", "16.345 s"],
+            ["热状态首窗", "未采用压力复跑数据", "0.302 s"],
+            ["平均窗口", "373 ms", "204-217 ms"]
+          ],
+          "widths": [1.45, 1.75, 1.75]
+        },
+        {
+          "type": "paragraph",
+          "text": "同一模型在 A18 Pro 上冷加载快约 2.43 倍，说明设备侧编译、特化或内存准备对 SoC 代际高度敏感。"
+        }
+      ]
+    },
+    {
+      "title": "三、量化方案尝试",
+      "blocks": [
+        {
+          "type": "table",
+          "headers": ["候选", "结果", "判定"],
+          "rows": [
+            ["全张量 4-bit", "归一化 L2 约 0.612", "精度风险，淘汰"],
+            ["grouped-channel group32", "L2 约 0.368；Mac 慢约 18%", "速度不合格"],
+            ["group32 + per-channel scale", "895,768,464 bytes", "体积不合格"],
+            ["grouped-channel group8", "L2 约 0.369；真机 WER 4.1430%", "进入发布候选"]
+          ],
+          "widths": [1.65, 2.25, 1.45]
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "4-bit Encoder `.mlpackage`：313,262,697 bytes。",
+            "编译后 Encoder `.mlmodelc`：313,480,241 bytes / 298.958 MiB。",
+            "整套真机模型：331,742,865 bytes / 316.375 MiB。",
+            "Core ML specification version 9，最低 iOS 18。",
+            "实际为 UInt4、FP16、Int32 和少量 9-13 bit palettized 常量的混合存储。"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "四、并行加载实验",
+      "blocks": [
+        {
+          "type": "code",
+          "text": "Lane A: Encoder\nLane B: Preprocessor -> Decoder -> JointDecision\n                         |\n                         +--> create AsrManager"
+        },
+        {
+          "type": "table",
+          "headers": ["组件", "加载耗时", "观察"],
+          "rows": [
+            ["Preprocessor", "71 ms", "正常"],
+            ["Encoder", "48,733 ms", "占满并行墙钟"],
+            ["Decoder", "48,685 ms", "小模型异常等待"],
+            ["JointDecision", "48 ms", "正常"],
+            ["两路总墙钟", "48,809 ms", "比顺序加载更慢"]
+          ],
+          "widths": [1.5, 1.25, 2.6]
+        },
+        {
+          "type": "callout",
+          "tone": "red",
+          "title": "并行方案否决",
+          "text": "Decoder 仅约 13.78 MiB，却与 Encoder 一同等待约 48.7 秒。高度怀疑 Core ML / ANE 特化存在全局串行阶段、编译服务锁或共享资源争用。并行后加载时间、平均窗口和平均 RSS 全部恶化。"
+        },
+        {
+          "type": "table",
+          "headers": ["内存指标", "顺序加载", "两路并行", "变化"],
+          "rows": [
+            ["峰值 RSS", "450.00 MiB", "452.95 MiB", "+2.95 MiB"],
+            ["平均 RSS", "372.78 MiB", "387.57 MiB", "+14.79 MiB"]
+          ],
+          "widths": [1.45, 1.45, 1.45, 1.25]
+        }
+      ]
+    },
+    {
+      "title": "五、当前推断与待确认问题",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "5.1 工程推断（尚待官方确认）"
+        },
+        {
+          "type": "numbered",
+          "items": [
+            "group8 palettization 引入更多量化表、常量和图结构，可能增加 A14 上的 ANE 程序生成成本。",
+            "`.mlmodelc` 仍可能在首次加载时生成面向具体设备的执行计划，并非最终 ANE 可执行文件。",
+            "Encoder 与 Decoder 并行加载受到系统级串行资源限制。",
+            "同进程常驻模型可以消除等待，但新进程仍需承担明显冷加载成本。"
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "5.2 希望外部同事协助回答"
+        },
+        {
+          "type": "checklist",
+          "items": [
+            "为什么 specification 9 grouped-channel UInt4 模型在 A14 的 `MLModel(contentsOf:)` 阶段需要约 48 秒？",
+            "Palettized 权重是否在加载阶段展开、重排或重新编译？",
+            "是否可以持久化并跨 App 进程复用设备型号专用的 ANE 特化缓存？",
+            "Core ML 编译服务是否会强制串行多个 ANE 模型的加载？",
+            "是否存在偏向快速加载而非快速预测的配置或 optimization hints？",
+            "group16 是否可能显著降低编译复杂度？",
+            "推荐使用哪些 Instruments 模板拆分文件映射、MIL 优化、ANE 编译和权重准备耗时？"
+          ]
+        },
+        {
+          "type": "page_break"
+        }
+      ]
+    },
+    {
+      "title": "六、建议的下一轮实验",
+      "blocks": [
+        {
+          "type": "priority",
+          "level": "P0",
+          "title": "拆出 Encoder 单体冷加载"
+        },
+        {
+          "type": "numbered",
+          "items": [
+            "手工顺序加载四个模型，记录每个组件的独立加载时间。",
+            "在完全冷进程和固定冷却间隔下，分别只加载 6-bit Encoder 与 4-bit Encoder。",
+            "添加 `os_signpost`，使用 Instruments Core ML、System Trace 和 File Activity。",
+            "每轮终止旧进程，避免模型常驻和温控干扰。"
+          ]
+        },
+        {
+          "type": "priority",
+          "level": "P1",
+          "title": "测试 group16"
+        },
+        {
+          "type": "paragraph",
+          "text": "重新验证模型体积、数值误差、A14 冷加载、稳态窗口、RSS 和 WER。保留条件：WER < 5%、模型 < 378.5 MiB、峰值内存不恶化、稳态速度退化 < 15%。"
+        },
+        {
+          "type": "priority",
+          "level": "P2",
+          "title": "产品备选"
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "冷启动优先：继续使用 6-bit。",
+            "体积与内存优先：使用 4-bit group8，并在 App 启动后后台预热、常驻模型。",
+            "必须真实冷启动低于 5 秒：评估 110M 模型，并重新验证 WER。"
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "green",
+          "title": "当前发布建议",
+          "text": "iOS 18+ 可使用 4-bit group8，但通过后台预热降低用户感知等待；两路并行加载实验不合入发布分支。"
+        }
+      ]
+    },
+    {
+      "title": "七、代码与原始数据",
+      "blocks": [
+        {
+          "type": "table",
+          "headers": ["内容", "分支 / 提交或路径"],
+          "rows": [
+            ["6-bit 基线", "codex/ios-ane-high-performance / c7d6b86"],
+            ["4-bit group8", "codex/ios-ane-4bit-quantized / d7f13b7"],
+            ["两路并行实验", "codex/ios-ane-parallel-load / b897d65"],
+            ["6-bit A14 数据", "benchmark_results/ios_ane_iphone_cc_baseline_6bit/"],
+            ["4-bit 顺序数据", "benchmark_results/ios_ane_iphone_cc_4bit_group8_cold/"],
+            ["4-bit 并行数据", "benchmark_results/ios_ane_iphone_cc_4bit_parallel_load/"]
+          ],
+          "widths": [1.45, 3.85]
+        }
+      ]
+    }
+  ]
+}
