@@ -65,6 +65,9 @@ void configureNativeBenchmarkEnvironment() {
     'CRISPASR_PARAKEET_DIAGNOSTICS_OUT': String.fromEnvironment(
       'CRISPASR_PARAKEET_DIAGNOSTICS_OUT',
     ),
+    'CRISPASR_PARAKEET_LOAD_TIMING': String.fromEnvironment(
+      'CRISPASR_PARAKEET_LOAD_TIMING',
+    ),
     'CRISPASR_GGUF_MMAP': String.fromEnvironment('CRISPASR_GGUF_MMAP'),
     'CRISPASR_PARAKEET_REPACK': String.fromEnvironment(
       'CRISPASR_PARAKEET_REPACK',

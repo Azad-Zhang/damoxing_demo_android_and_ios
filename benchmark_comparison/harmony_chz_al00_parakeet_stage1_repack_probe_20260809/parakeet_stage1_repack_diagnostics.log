@@ -1,0 +1,2 @@
+parakeet_repack: buffer=CPU_REPACK tensors=144/725 bytes=254803968/396874800 fused_qkv=1
+parakeet_load: model_ms=987.46 mmap=0
