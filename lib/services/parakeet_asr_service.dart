@@ -321,12 +321,14 @@ class _DecodedWaveResult {
     required this.tokens,
     required this.timestamps,
     required this.windows,
+    this.nativeMetadata = const <String, Object?>{},
   });
 
   final String text;
   final List<String> tokens;
   final List<double> timestamps;
   final List<_DecodedWindowResult> windows;
+  final Map<String, Object?> nativeMetadata;
 
   Map<String, Object?> toJson() {
     return {
@@ -337,6 +339,7 @@ class _DecodedWaveResult {
       'emotion': '',
       'event': '',
       'windows': windows.map((window) => window.toJson()).toList(),
+      'nativeMetadata': nativeMetadata,
     };
   }
 }
@@ -1634,11 +1637,17 @@ class ParakeetAsrService {
   );
   static const Duration offlineChunkDuration = Duration(seconds: 20);
   static const Duration offlineChunkBuffer = Duration(seconds: 2);
-  static String get modelName => _model.name;
+  static String get modelName =>
+      Platform.isIOS ? 'NVIDIA-Parakeet-TDT-0.6B-v2-CoreML' : _model.name;
   static const String modelParameterCount = '0.6B';
-  static String get modelQuantization => _model.quantization;
-  static String get computeProvider => _runtime.computeProvider;
-  static String get modelSha256 => _model.sha256;
+  static String get modelQuantization =>
+      Platform.isIOS ? 'Core ML FP16' : _model.quantization;
+  static String get computeProvider => Platform.isIOS
+      ? 'Apple Core ML / Neural Engine (CPU preprocessor)'
+      : _runtime.computeProvider;
+  static String get modelSha256 => Platform.isIOS
+      ? 'FluidAudio-v0.15.5/parakeet-tdt-0.6b-v2-coreml'
+      : _model.sha256;
   static const String _configuredDeviceName = String.fromEnvironment(
     'BENCHMARK_DEVICE_NAME',
   );
@@ -1656,16 +1665,17 @@ class ParakeetAsrService {
     memoryMonitor.capture(label: 'benchmark:start');
     final deviceInfo = await (_deviceInfoFuture ??= _loadBenchmarkDeviceInfo());
     final logicalProcessorCount = Platform.numberOfProcessors;
-    final cpuCountUsed = Platform.isAndroid
+    final cpuCountUsed = Platform.isAndroid || Platform.isIOS
         ? 0
         : math.min(_decodeThreads, logicalProcessorCount).toInt();
 
     final androidDeployment = Platform.isAndroid
         ? await _loadAndroidQnnDeployment()
         : null;
-    final modelPath =
-        androidDeployment?['contextPath'] as String? ??
-        await _copyModelAssetToSupportDirectory();
+    final modelPath = Platform.isIOS
+        ? ''
+        : androidDeployment?['contextPath'] as String? ??
+              await _copyModelAssetToSupportDirectory();
     memoryMonitor.capture(label: 'model:files:ready');
 
     final wavPath = await _copyBenchmarkAsset(assetPath);
@@ -1680,29 +1690,48 @@ class ParakeetAsrService {
     final audioDuration = _durationFromSamples(waveInfo.sampleCount);
     final decodeWatch = Stopwatch()..start();
     int? firstSegmentElapsedMs;
-    final result = Platform.isAndroid
-        ? await _runAndroidQnnWaveDecode(
-            contextPath: modelPath,
-            vocabPath: androidDeployment!['vocabPath']! as String,
-            wavPath: wavPath,
-            audioDuration: audioDuration,
-            onProgress: onProgress,
-          )
-        : await _runWaveDecodeInBackground(
-            modelPath: modelPath,
-            wavPath: wavPath,
-            waveInfo: waveInfo,
-            audioDuration: audioDuration,
-            memoryMonitor: memoryMonitor,
-            onProgress: (progress) {
-              if (firstSegmentElapsedMs == null &&
-                  progress.text.trim().isNotEmpty) {
-                firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
-              }
-              onProgress?.call(progress);
-            },
-          );
-    if (Platform.isAndroid && result.text.trim().isNotEmpty) {
+    Timer? iosMemorySampler;
+    if (Platform.isIOS) {
+      iosMemorySampler = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => memoryMonitor.capture(label: 'ios:ane:active'),
+      );
+    }
+    late final _DecodedWaveResult result;
+    try {
+      result = Platform.isAndroid
+          ? await _runAndroidQnnWaveDecode(
+              contextPath: modelPath,
+              vocabPath: androidDeployment!['vocabPath']! as String,
+              wavPath: wavPath,
+              audioDuration: audioDuration,
+              onProgress: onProgress,
+            )
+          : Platform.isIOS
+          ? await _runIosAneWaveDecode(
+              wavPath: wavPath,
+              audioDuration: audioDuration,
+              onProgress: onProgress,
+            )
+          : await _runWaveDecodeInBackground(
+              modelPath: modelPath,
+              wavPath: wavPath,
+              waveInfo: waveInfo,
+              audioDuration: audioDuration,
+              memoryMonitor: memoryMonitor,
+              onProgress: (progress) {
+                if (firstSegmentElapsedMs == null &&
+                    progress.text.trim().isNotEmpty) {
+                  firstSegmentElapsedMs = extractionWatch.elapsedMilliseconds;
+                }
+                onProgress?.call(progress);
+              },
+            );
+    } finally {
+      iosMemorySampler?.cancel();
+    }
+    if ((Platform.isAndroid || Platform.isIOS) &&
+        result.text.trim().isNotEmpty) {
       firstSegmentElapsedMs = result.windows.isEmpty
           ? extractionWatch.elapsedMilliseconds
           : result.windows.first.completedAtMs;
@@ -1750,7 +1779,9 @@ class ParakeetAsrService {
     final deviceName = _configuredDeviceName.trim().isEmpty
         ? deviceInfo.deviceName
         : _configuredDeviceName.trim();
-    final modelSizeBytes = await File(modelPath).length();
+    final modelSizeBytes =
+        result.nativeMetadata['modelSizeBytes'] as int? ??
+        (modelPath.isEmpty ? 0 : await File(modelPath).length());
     final referenceText = referenceAssetPath == null
         ? null
         : await rootBundle.loadString(referenceAssetPath);
@@ -1839,6 +1870,8 @@ class ParakeetAsrService {
         'events': const <Object>[],
         'note': Platform.isAndroid
             ? 'QNN TDT token timestamps are used directly; no CTC/DTW pass is run.'
+            : Platform.isIOS
+            ? 'FluidAudio Core ML token timestamps are used directly; no CTC/DTW pass is run.'
             : 'CrispASR word timestamps are used directly; no CTC/DTW pass is run.',
       }),
     );
@@ -1852,11 +1885,16 @@ class ParakeetAsrService {
           'name': modelName,
           'parameterCount': modelParameterCount,
           'quantization': modelQuantization,
-          'engine': Platform.isAndroid ? 'qnn_htp' : 'crispasr',
+          'engine': Platform.isAndroid
+              ? 'qnn_htp'
+              : Platform.isIOS
+              ? 'coreml_ane'
+              : 'crispasr',
           'provider': computeProvider,
-          'decodeThreads': _decodeThreads,
+          'decodeThreads': Platform.isIOS ? 0 : _decodeThreads,
           'cpuCountUsed': cpuCountUsed,
           'logicalProcessorCount': logicalProcessorCount,
+          if (Platform.isIOS) 'backendEvidence': result.nativeMetadata,
         },
         'audio': {
           'durationSeconds': audioDuration.inMilliseconds / 1000,
@@ -1954,13 +1992,18 @@ class ParakeetAsrService {
         'quantization': modelQuantization,
         'sizeBytes': modelSizeBytes,
         'sha256': modelSha256,
-        'asset': _model.assetPath,
+        'asset': Platform.isIOS
+            ? 'FluidInference/parakeet-tdt-0.6b-v2-coreml'
+            : _model.assetPath,
         'engine': Platform.isAndroid
             ? 'Qualcomm QNN 2.47 / HTP v73'
+            : Platform.isIOS
+            ? 'FluidAudio 0.15.5 / Apple Core ML'
             : 'CrispASR 0.8.25',
         'computeProvider': computeProvider,
-        'decodeThreads': _decodeThreads,
+        'decodeThreads': Platform.isIOS ? 0 : _decodeThreads,
         'cpuCountUsed': cpuCountUsed,
+        if (Platform.isIOS) 'backendEvidence': result.nativeMetadata,
       },
       'timing': {
         'firstSegmentAppearanceMs': firstSegmentElapsedMs,
@@ -1993,8 +2036,10 @@ class ParakeetAsrService {
         'token_count': merged.tokens.length,
         'decode_strategy': Platform.isAndroid
             ? 'qnn_htp_fixed_20s_windows'
+            : Platform.isIOS
+            ? 'coreml_ane_fixed_20s_windows_2s_left_overlap'
             : 'background_isolate_primary_window_overlap',
-        'decode_threads': _decodeThreads,
+        'decode_threads': Platform.isIOS ? 0 : _decodeThreads,
         'compute_provider': computeProvider,
         'cpu_count_used': cpuCountUsed,
         'logical_processor_count': logicalProcessorCount,
@@ -2086,7 +2131,7 @@ class ParakeetAsrService {
       modelQuantization: modelQuantization,
       computeProvider: computeProvider,
       modelSizeBytes: modelSizeBytes,
-      decodeThreadCount: _decodeThreads,
+      decodeThreadCount: Platform.isIOS ? 0 : _decodeThreads,
       cpuCountUsed: cpuCountUsed,
       logicalProcessorCount: logicalProcessorCount,
     );
@@ -2231,6 +2276,82 @@ class ParakeetAsrService {
     } finally {
       await progressSubscription.cancel();
     }
+  }
+
+  Future<_DecodedWaveResult> _runIosAneWaveDecode({
+    required String wavPath,
+    required Duration audioDuration,
+    ExtractionProgress? onProgress,
+  }) async {
+    final encoded = await _benchmarkChannel.invokeMethod<String>(
+      'runIosAneWaveBenchmark',
+      {'wavPath': wavPath},
+    );
+    if (encoded == null || encoded.isEmpty) {
+      throw StateError('iOS Core ML/ANE benchmark returned no result.');
+    }
+
+    final json = jsonDecode(encoded) as Map<String, Object?>;
+    if (json['aneConfigurationConfirmed'] != true ||
+        json['gpuExcluded'] != true ||
+        json['computeProvider'] !=
+            'Apple Core ML / Neural Engine (CPU preprocessor)') {
+      throw StateError(
+        'iOS result did not confirm the Core ML Neural Engine configuration: '
+        '$encoded',
+      );
+    }
+
+    final windows = (json['windows'] as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .map((window) => _decodedWindowFromJson(window))
+        .toList(growable: false);
+    final tokens = (json['tokens'] as List<Object?>).cast<String>();
+    final timestamps = (json['timestamps'] as List<Object?>)
+        .map((value) => (value as num).toDouble())
+        .toList(growable: false);
+
+    if (onProgress != null) {
+      final cumulativeTokens = <String>[];
+      final cumulativeTimestamps = <double>[];
+      final cumulativeText = StringBuffer();
+      for (final window in windows) {
+        cumulativeTokens.addAll(window.tokens);
+        cumulativeTimestamps.addAll(window.timestamps);
+        if (window.text.trim().isNotEmpty) {
+          if (cumulativeText.isNotEmpty) cumulativeText.write(' ');
+          cumulativeText.write(window.text.trim());
+        }
+        _emitExtractionProgress(
+          text: cumulativeText.toString(),
+          tokens: cumulativeTokens,
+          timestamps: cumulativeTimestamps,
+          decodedDuration: Duration(
+            milliseconds: math.min(
+              audioDuration.inMilliseconds,
+              (window.windowEndSeconds * 1000).round(),
+            ),
+          ),
+          audioDuration: audioDuration,
+          chunkIndex: window.segmentIndex - 1,
+          onProgress: onProgress,
+        );
+      }
+    }
+
+    final metadata = Map<String, Object?>.from(json)
+      ..remove('text')
+      ..remove('tokens')
+      ..remove('timestamps')
+      ..remove('windows');
+    debugPrint('$_asrLogPrefix iOS Core ML/ANE result metadata: $metadata');
+    return _DecodedWaveResult(
+      text: json['text'] as String? ?? '',
+      tokens: tokens,
+      timestamps: timestamps,
+      windows: windows,
+      nativeMetadata: metadata,
+    );
   }
 
   Future<_DecodedWaveResult> _runWaveDecodeInBackground({

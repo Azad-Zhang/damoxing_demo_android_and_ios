@@ -1,0 +1,421 @@
+{
+  "asset": "assets/benchmark/input_16k_mono.wav",
+  "audio_seconds": 689.284,
+  "extraction_ms": 7842,
+  "inference_ms": 7771,
+  "realtime_factor": 0.011274017676313391,
+  "text_chars": 12764,
+  "token_count": 2286,
+  "decode_strategy": "coreml_ane_fixed_20s_windows_2s_left_overlap",
+  "decode_threads": 0,
+  "compute_provider": "Apple Core ML / Neural Engine (CPU preprocessor)",
+  "cpu_count_used": 0,
+  "logical_processor_count": 6,
+  "chunk_seconds": 20.0,
+  "chunk_buffer_seconds": 2.0,
+  "chunk_overlap_seconds": 2.0,
+  "cue_count": 252,
+  "word_count": 2286,
+  "first_segment_appearance_ms": 302,
+  "first_cue_start_seconds": 0.08,
+  "average_window_decode_ms": 217,
+  "window_completed_at_ms": [
+    302,
+    535,
+    763,
+    976,
+    1183,
+    1391,
+    1616,
+    1842,
+    2053,
+    2263,
+    2481,
+    2717,
+    2911,
+    3117,
+    3343,
+    3568,
+    3798,
+    4032,
+    4242,
+    4463,
+    4680,
+    4906,
+    5119,
+    5379,
+    5597,
+    5814,
+    6072,
+    6313,
+    6521,
+    6725,
+    6947,
+    7157,
+    7385,
+    7613,
+    7729
+  ],
+  "next_window_intervals_ms": [
+    233,
+    228,
+    213,
+    207,
+    208,
+    225,
+    226,
+    211,
+    210,
+    218,
+    236,
+    194,
+    206,
+    226,
+    225,
+    230,
+    234,
+    210,
+    221,
+    217,
+    226,
+    213,
+    260,
+    218,
+    217,
+    258,
+    241,
+    208,
+    204,
+    222,
+    210,
+    228,
+    228,
+    116
+  ],
+  "average_next_window_interval_ms": 218.44117647058823,
+  "srt_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/subtitles.srt",
+  "vtt_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/subtitles.vtt",
+  "raw_asr_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.raw_asr.json",
+  "screen_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.screen.json",
+  "rough_screen_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.rough_screen.json",
+  "boundary_merges_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.boundary_merges.json",
+  "ctc_alignment_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.ctc_alignment.json",
+  "extraction_timing_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/input_16k_mono.extraction_timing.json",
+  "summary_path": "/var/mobile/Containers/Data/Application/74F4B67D-11C0-4137-922D-53EDD034FE85/Library/Application Support/benchmark_outputs/20260809_201042/benchmark_summary.json",
+  "memory_pressure": {
+    "baseline_current_rss_bytes": 210649088,
+    "latest_current_rss_bytes": 241991680,
+    "peak_current_rss_bytes": 263110656,
+    "peak_increase_bytes": 52461568,
+    "average_current_rss_bytes": 246954260,
+    "sample_count": 37,
+    "samples": [
+      {
+        "label": "benchmark:start",
+        "elapsed_ms": 0,
+        "current_rss_bytes": 210649088,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "model:files:ready",
+        "elapsed_ms": 0,
+        "current_rss_bytes": 210649088,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "asset:copied",
+        "elapsed_ms": 39,
+        "current_rss_bytes": 246579200,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "wav:header:read",
+        "elapsed_ms": 41,
+        "current_rss_bytes": 246759424,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 293,
+        "current_rss_bytes": 248643584,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 543,
+        "current_rss_bytes": 249184256,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 793,
+        "current_rss_bytes": 249610240,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 1043,
+        "current_rss_bytes": 250068992,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 1292,
+        "current_rss_bytes": 250462208,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 1542,
+        "current_rss_bytes": 250757120,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 1792,
+        "current_rss_bytes": 251019264,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 2043,
+        "current_rss_bytes": 251412480,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 2293,
+        "current_rss_bytes": 245202944,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 2543,
+        "current_rss_bytes": 245645312,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 2793,
+        "current_rss_bytes": 246480896,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 3043,
+        "current_rss_bytes": 246923264,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 3293,
+        "current_rss_bytes": 246611968,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 3543,
+        "current_rss_bytes": 247758848,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 3793,
+        "current_rss_bytes": 248020992,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 4043,
+        "current_rss_bytes": 248446976,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 4292,
+        "current_rss_bytes": 248070144,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 4542,
+        "current_rss_bytes": 249200640,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 4793,
+        "current_rss_bytes": 249610240,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 5043,
+        "current_rss_bytes": 249937920,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 5293,
+        "current_rss_bytes": 250478592,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 5543,
+        "current_rss_bytes": 250101760,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 5793,
+        "current_rss_bytes": 251265024,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 6043,
+        "current_rss_bytes": 251674624,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 6293,
+        "current_rss_bytes": 245448704,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 6543,
+        "current_rss_bytes": 245694464,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 6793,
+        "current_rss_bytes": 246087680,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 7043,
+        "current_rss_bytes": 246448128,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 7292,
+        "current_rss_bytes": 246874112,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "ios:ane:active",
+        "elapsed_ms": 7543,
+        "current_rss_bytes": 247480320,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "decode:complete",
+        "elapsed_ms": 7812,
+        "current_rss_bytes": 262946816,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "final:ready",
+        "elapsed_ms": 7842,
+        "current_rss_bytes": 263110656,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      },
+      {
+        "label": "outputs:ready",
+        "elapsed_ms": 7951,
+        "current_rss_bytes": 241991680,
+        "max_rss_bytes": 559906816,
+        "audio_offset_ms": null,
+        "chunk_index": null
+      }
+    ]
+  },
+  "quality": {
+    "status": "measured",
+    "metric": "WER",
+    "referenceWordCount": 2293,
+    "candidateWordCount": 2292,
+    "wordErrorCount": 92,
+    "rate": 0.04012211077191452,
+    "percent": 4.012211077191452,
+    "referenceAsset": "assets/benchmark/pua0_reference.txt"
+  }
+}

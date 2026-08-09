@@ -16,7 +16,11 @@ class BenchmarkApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试',
+      title: Platform.isAndroid
+          ? 'QNN/HTP NPU 性能测试'
+          : Platform.isIOS
+          ? 'Core ML/ANE 性能测试'
+          : 'INT4 字幕性能测试',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF087F68),
@@ -40,6 +44,11 @@ class BenchmarkPage extends StatefulWidget {
 class _BenchmarkPageState extends State<BenchmarkPage> {
   static const _audioAsset = 'assets/benchmark/input_16k_mono.wav';
   static const _referenceAsset = 'assets/benchmark/pua0_reference.txt';
+  static const _autoRun = bool.fromEnvironment('BENCHMARK_AUTORUN');
+  static const _autoRunCount = int.fromEnvironment(
+    'BENCHMARK_AUTORUN_COUNT',
+    defaultValue: 1,
+  );
 
   final _service = ParakeetAsrService();
   ParakeetBenchmarkResult? _result;
@@ -47,6 +56,18 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
   ParakeetExtractionProgress? _progress;
   String? _error;
   var _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_autoRun) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        for (var index = 0; index < _autoRunCount; index++) {
+          await _runBenchmark();
+        }
+      });
+    }
+  }
 
   Future<void> _runBenchmark() async {
     if (_running) return;
@@ -91,7 +112,13 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(Platform.isAndroid ? 'QNN/HTP NPU 性能测试' : 'INT4 字幕性能测试'),
+        title: Text(
+          Platform.isAndroid
+              ? 'QNN/HTP NPU 性能测试'
+              : Platform.isIOS
+              ? 'Core ML/ANE 性能测试'
+              : 'INT4 字幕性能测试',
+        ),
       ),
       body: SafeArea(
         child: ListView(
@@ -101,9 +128,13 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               icon: Icons.memory,
               title: Platform.isAndroid
                   ? 'NVIDIA Parakeet TDT 0.6B · QNN Mixed W4/W8 A16'
+                  : Platform.isIOS
+                  ? 'NVIDIA Parakeet TDT 0.6B v2 · Core ML'
                   : 'NVIDIA Parakeet TDT 0.6B · INT4',
               subtitle: Platform.isAndroid
                   ? 'HTP v73 强制推理 · 20s 固定窗口 · 禁止 CPU/Vulkan 回退'
+                  : Platform.isIOS
+                  ? 'Apple Neural Engine · CPU 前处理 · 20s 主窗口 + 2s 左重叠'
                   : '固定音频 input_16k_mono.wav · 20s 主窗口 + 2s 左重叠',
             ),
             const SizedBox(height: 14),
@@ -132,7 +163,11 @@ class _BenchmarkPageState extends State<BenchmarkPage> {
               const SizedBox(height: 8),
               Text(
                 progress == null
-                    ? '正在加载 QNN context 并初始化 HTP...'
+                    ? Platform.isAndroid
+                          ? '正在加载 QNN context 并初始化 HTP...'
+                          : Platform.isIOS
+                          ? '正在加载 Core ML 模型并初始化 Neural Engine...'
+                          : '正在加载模型...'
                     : '已处理 ${_duration(progress.decodedDuration)} / ${_duration(progress.audioDuration)}',
               ),
             ] else
