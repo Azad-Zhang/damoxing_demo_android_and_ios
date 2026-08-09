@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'services/native_benchmark_environment.dart';
 import 'services/parakeet_asr_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  configureNativeBenchmarkEnvironment();
   runApp(const BenchmarkApp());
 }
 
