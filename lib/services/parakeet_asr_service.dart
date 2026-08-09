@@ -1640,13 +1640,14 @@ class ParakeetAsrService {
   static String get modelName =>
       Platform.isIOS ? 'NVIDIA-Parakeet-TDT-0.6B-v2-CoreML' : _model.name;
   static const String modelParameterCount = '0.6B';
-  static String get modelQuantization =>
-      Platform.isIOS ? 'Core ML FP16' : _model.quantization;
+  static String get modelQuantization => Platform.isIOS
+      ? 'Core ML mixed FP16 + grouped-channel 4-bit palettized Encoder (group size 8)'
+      : _model.quantization;
   static String get computeProvider => Platform.isIOS
       ? 'Apple Core ML / Neural Engine (CPU preprocessor)'
       : _runtime.computeProvider;
   static String get modelSha256 => Platform.isIOS
-      ? 'FluidAudio-v0.15.5/parakeet-tdt-0.6b-v2-coreml'
+      ? 'local/parakeet-tdt-0.6b-v2-coreml-4bit-group8'
       : _model.sha256;
   static const String _configuredDeviceName = String.fromEnvironment(
     'BENCHMARK_DEVICE_NAME',
