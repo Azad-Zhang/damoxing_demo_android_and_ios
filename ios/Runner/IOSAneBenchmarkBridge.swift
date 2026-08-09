@@ -1,4 +1,4 @@
-import CoreML
+@preconcurrency import CoreML
 import FluidAudio
 import Flutter
 import Foundation
@@ -30,6 +30,7 @@ private actor IOSAneBenchmarkEngine {
   private var modelDirectory = ""
   private var modelSizeBytes: Int64 = 0
   private var modelComputeUnits: [String: String] = [:]
+  private var modelLoadBreakdownMs: [String: Int] = [:]
 
   func run(wavPath: String) async throws -> [String: Any] {
     let sequenceStart = ContinuousClock.now
@@ -112,6 +113,8 @@ private actor IOSAneBenchmarkEngine {
       "modelDirectory": modelDirectory,
       "modelSizeBytes": modelSizeBytes,
       "modelLoadMs": modelLoadMs,
+      "modelLoadBreakdownMs": modelLoadBreakdownMs,
+      "modelLoadingStrategy": "two-lane parallel: Encoder + sequential auxiliary models",
       "modelRepository": "local/parakeet-tdt-0.6b-v2-coreml-4bit-group8",
       "encoderQuantization": "Core ML grouped-channel palettization, 4-bit, group size 8",
       "minimumModelOS": "iOS 18.0",
@@ -130,12 +133,12 @@ private actor IOSAneBenchmarkEngine {
     let configuration = MLModelConfiguration()
     configuration.computeUnits = .cpuAndNeuralEngine
     let directory = AsrModels.defaultCacheDirectory(for: .v2)
-    let models = try await AsrModels.downloadAndLoad(
-      to: directory,
-      configuration: configuration,
-      version: .v2,
-      encoderComputeUnits: .cpuAndNeuralEngine
+    let loadResult = try await Self.loadModelsInParallel(
+      from: directory,
+      configuration: configuration
     )
+    let models = loadResult.models
+    modelLoadBreakdownMs = loadResult.breakdownMs
     let config = ASRConfig(
       parallelChunkConcurrency: 1,
       streamingEnabled: false
@@ -143,6 +146,7 @@ private actor IOSAneBenchmarkEngine {
     let loadedManager = AsrManager(config: config, models: models)
 
     modelLoadMs = Self.milliseconds(from: loadStart, to: .now)
+    modelLoadBreakdownMs["parallelWall"] = modelLoadMs
     modelDirectory = directory.path
     modelSizeBytes = Self.recursiveFileSize(at: directory)
     modelComputeUnits = [
@@ -155,6 +159,105 @@ private actor IOSAneBenchmarkEngine {
     ]
     manager = loadedManager
     return loadedManager
+  }
+
+  private static func loadModelsInParallel(
+    from directory: URL,
+    configuration: MLModelConfiguration
+  ) async throws -> ParallelModelLoadResult {
+    let preprocessorURL = directory.appendingPathComponent(
+      ModelNames.ASR.preprocessorFile
+    )
+    let encoderURL = directory.appendingPathComponent(ModelNames.ASR.encoderFile)
+    let decoderURL = directory.appendingPathComponent(ModelNames.ASR.decoderFile)
+    let jointURL = directory.appendingPathComponent(ModelNames.ASR.jointFile)
+    let vocabularyURL = directory.appendingPathComponent(
+      ModelNames.ASR.vocabularyFile
+    )
+
+    for url in [preprocessorURL, encoderURL, decoderURL, jointURL, vocabularyURL]
+    where !FileManager.default.fileExists(atPath: url.path) {
+      throw IOSAneBenchmarkError.missingModelFile(url.lastPathComponent)
+    }
+
+    let vocabulary = try loadVocabulary(from: vocabularyURL)
+
+    // Limit cold-load concurrency to two lanes. The 299 MiB Encoder loads in
+    // parallel with the three much smaller auxiliary models, which avoids the
+    // memory spike of compiling four Core ML graphs concurrently.
+    async let encoderResult = Task.detached(priority: .userInitiated) {
+      try loadCoreMLModel(
+        at: encoderURL,
+        computeUnits: .cpuAndNeuralEngine
+      )
+    }.value
+    async let auxiliaryResult = Task.detached(priority: .userInitiated) {
+      let preprocessor = try loadCoreMLModel(
+        at: preprocessorURL,
+        computeUnits: .cpuOnly
+      )
+      let decoder = try loadCoreMLModel(
+        at: decoderURL,
+        computeUnits: .cpuAndNeuralEngine
+      )
+      let joint = try loadCoreMLModel(
+        at: jointURL,
+        computeUnits: .cpuAndNeuralEngine
+      )
+      return LoadedAuxiliaryModels(
+        preprocessor: preprocessor,
+        decoder: decoder,
+        joint: joint
+      )
+    }.value
+
+    let (encoder, auxiliary) = try await (encoderResult, auxiliaryResult)
+    let breakdownMs = [
+      "preprocessor": auxiliary.preprocessor.elapsedMs,
+      "encoder": encoder.elapsedMs,
+      "decoder": auxiliary.decoder.elapsedMs,
+      "joint": auxiliary.joint.elapsedMs,
+    ]
+
+    return ParallelModelLoadResult(
+      models: AsrModels(
+        encoder: encoder.model,
+        preprocessor: auxiliary.preprocessor.model,
+        decoder: auxiliary.decoder.model,
+        joint: auxiliary.joint.model,
+        configuration: configuration,
+        vocabulary: vocabulary,
+        version: .v2
+      ),
+      breakdownMs: breakdownMs
+    )
+  }
+
+  private static func loadCoreMLModel(
+    at url: URL,
+    computeUnits: MLComputeUnits
+  ) throws -> LoadedCoreMLModel {
+    let started = ContinuousClock.now
+    let configuration = MLModelConfiguration()
+    configuration.computeUnits = computeUnits
+    let model = try MLModel(contentsOf: url, configuration: configuration)
+    return LoadedCoreMLModel(
+      model: model,
+      elapsedMs: milliseconds(from: started, to: .now)
+    )
+  }
+
+  private static func loadVocabulary(from url: URL) throws -> [Int: String] {
+    let data = try Data(contentsOf: url, options: [.mappedIfSafe])
+    let object = try JSONSerialization.jsonObject(with: data)
+    guard let dictionary = object as? [String: String] else {
+      throw IOSAneBenchmarkError.invalidVocabulary
+    }
+    return Dictionary(
+      uniqueKeysWithValues: dictionary.compactMap { key, value in
+        Int(key).map { ($0, value) }
+      }
+    )
   }
 
   private static func readMonoPcm16Wave(at url: URL) throws -> [Float] {
@@ -273,10 +376,28 @@ private actor IOSAneBenchmarkEngine {
   }
 }
 
+private struct LoadedCoreMLModel: @unchecked Sendable {
+  let model: MLModel
+  let elapsedMs: Int
+}
+
+private struct LoadedAuxiliaryModels: @unchecked Sendable {
+  let preprocessor: LoadedCoreMLModel
+  let decoder: LoadedCoreMLModel
+  let joint: LoadedCoreMLModel
+}
+
+private struct ParallelModelLoadResult: Sendable {
+  let models: AsrModels
+  let breakdownMs: [String: Int]
+}
+
 private enum IOSAneBenchmarkError: LocalizedError {
   case emptyAudio
   case invalidWave(String)
+  case invalidVocabulary
   case jsonEncodingFailed
+  case missingModelFile(String)
 
   var errorDescription: String? {
     switch self {
@@ -284,8 +405,12 @@ private enum IOSAneBenchmarkError: LocalizedError {
       return "The benchmark WAV contains no samples."
     case .invalidWave(let reason):
       return "Invalid benchmark WAV: \(reason)."
+    case .invalidVocabulary:
+      return "The Parakeet vocabulary has an unexpected format."
     case .jsonEncodingFailed:
       return "Failed to encode the iOS ANE benchmark result."
+    case .missingModelFile(let name):
+      return "Required preloaded Core ML model file is missing: \(name)."
     }
   }
 }
